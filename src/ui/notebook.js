@@ -69,7 +69,7 @@ export class Notebook {
     const el = document.getElementById('nb-detail');
     if (name === 'overview') { el.innerHTML = this.overview?.().note || ''; return; }
     const got = Object.keys(store.data.stamps).filter((id) => LANDMARKS.some((l) => l.id === id)).length;
-    const n = store.data.sightings.length, lights = store.data.sightings.filter((x) => x.type !== 'Sky' && x.type !== 'Night sky').length;
+    const n = store.data.sightings.length, lights = store.auroras().length;
     const k = (t) => `<p class="sn-kick">${t}</p>`;
     el.innerHTML = name === 'stamps'
       ? `${k('Places')}<h4 class="sn-title">${got} of ${LANDMARKS.length} stamped</h4><i class="jr-bar"><b style="width:${(got / LANDMARKS.length * 100).toFixed(1)}%"></b></i><p class="sn-text">Drive up to a place to stamp it. Stamped places light up here and on the map.</p>`

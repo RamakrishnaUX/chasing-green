@@ -23,7 +23,7 @@ export const ICONS = {
 
 const kinds = (...k) => LANDMARKS.filter((l) => k.includes(l.kind)).map((l) => l.id);
 const stamped = (ids) => ids.filter((id) => store.data.stamps[id]);
-const auroras = () => store.data.sightings.filter((s) => s.type !== 'Sky' && s.type !== 'Night sky');
+const auroras = () => store.auroras();
 const feat = (k) => (store.data.feats?.[k] ? 1 : 0);
 const FALLS = kinds('waterfall'), HOT = kinds('pool', 'geothermal', 'geyser'), PEAKS = kinds('mountain', 'crater', 'canyon', 'rift');
 

@@ -26,8 +26,8 @@ export class Hud {
     }
     this.gauge = document.querySelector('.hx-gauge');
     this.buildTape();
-    // The aurora moment: a big title when the lights first come out, once per display.
-    this.mo = { el: $('moment'), edge: $('mo-edge'), time: $('mo-time'), kp: $('mo-kp'), level: $('mo-level'), fill: $('mo-fill'), t: 0, cool: 0, was: false };
+    // The aurora moment: a small title in the corner when the lights first come out, once per display.
+    this.mo = { el: $('moment'), edge: $('mo-edge'), time: $('mo-time'), kp: $('mo-kp'), level: $('mo-level'), side: $('mo-side'), t: 0, cool: 0, was: false };
     this.el.radioToggle.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); this.el.radioToggle.click(); } });
     this.el.radioToggle.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-learn]')) return;
@@ -380,7 +380,8 @@ export class Hud {
     }
   }
 
-  // The lights come out: AURORA across the top with the Kp, and Look up, Record and Postcard. It
+  // The lights come out: a small title in the top corner with the Kp, where in the sky they are and
+  // Look up, while the camera lifts to show them (liftToSky in main.js), nothing over the sky. It
   // stays about nine seconds, goes the moment you look up, and comes back only for a new display.
   moment(dt, s, kp) {
     const m = this.mo, active = !!s.aurora.active;
@@ -395,11 +396,13 @@ export class Hud {
       m.time.textContent = `· ${s.clockLabel}`;
       m.kp.textContent = `Kp ${kp.toFixed(1)}`;
       m.level.textContent = kp < 3 ? 'Quiet' : kp < 5 ? 'Active' : kp < 7 ? 'Strong' : 'Storm';
-      m.fill.style.setProperty('--k', `${Math.min(100, Math.max(4, (kp / 9) * 100)).toFixed(1)}%`);
+      // They stand in the north until a breakup throws them overhead.
+      const b = s.bearingDeg || 0, off = Math.abs(b);
+      m.side.textContent = s.aurora.phase === 'breakup' ? 'Overhead' : off < 40 ? 'High ahead' : off > 140 ? 'Behind you' : b > 0 ? 'To your left' : 'To your right';
     }
     document.body.classList.toggle('moment-on', m.t > 0);
     // A soft green glow round the screen edge while the lights are out and you are not looking up.
-    m.edge.classList.toggle('is-on', active && !s.lookingUp && !s.busy);
+    m.edge.classList.toggle('is-on', active && m.t <= 0 && !s.lookingUp && !s.busy);
   }
 
   statusLine(s) {

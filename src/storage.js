@@ -46,6 +46,8 @@ export const store = {
     const drop = ns.slice(0, Math.max(0, ns.length - keep));
     drop.forEach((n) => safeDel(THUMB(n)));
   },
+  // Sightings of the lights themselves: a photo of the plain sky is a postcard, not a sighting.
+  auroras() { return this.data.sightings.filter((s) => s.type !== 'Sky' && s.type !== 'Night sky'); },
   nextSightingNumber() { const s = this.data.sightings; return (s[s.length - 1]?.n || 0) + 1; },
 
   stamp(id) {

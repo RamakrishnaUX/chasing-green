@@ -1137,53 +1137,31 @@ kbd { font-family: var(--sans) !important; }
 .seg button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 
-/* ---------- The aurora moment: AURORA across the top when the lights first come out ---------- */
-.moment { position: absolute; left: 50%; top: calc(70px + var(--safe-t)); transform: translateX(-50%); z-index: 3; width: min(900px, calc(100vw - 32px)); text-align: center;
-  pointer-events: none; color: var(--ink); animation: mo-in 1s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+/* ---------- The aurora moment: a small title in the top corner, where the place name was ----------
+   The sky is the show, so nothing sits over it: the camera lifts to it and the words keep to the
+   corner. (Its top and left match .hx-tl on each layout.) */
+.moment { position: absolute; left: calc(40px + var(--safe-l)); top: calc(28px + var(--safe-t)); z-index: 3; width: max-content; max-width: calc(100vw - 80px); text-align: left;
+  pointer-events: none; color: var(--ink); text-shadow: 0 1px 14px rgba(0,0,0,0.6); transition: opacity 0.4s; animation: mo-in 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .moment.is-out { animation: mo-out 0.6s ease-in both; }
-@keyframes mo-in { from { opacity: 0; transform: translate(-50%, -14px); letter-spacing: 0; } }
-@keyframes mo-out { to { opacity: 0; transform: translate(-50%, -10px); } }
-.moment::before { content: ''; position: absolute; inset: -40px -10% -30px; z-index: -1; background: radial-gradient(closest-side, rgba(2,10,8,0.42), rgba(2,10,8,0)); }
-.mo-kick { margin: 0; font: 700 13px var(--sans); letter-spacing: 0.42em; text-transform: uppercase; color: var(--green-hi); }
-.mo-title { margin: 16px 0 0; font: 400 84px/0.9 var(--serif); letter-spacing: 0.3em; padding-left: 0.3em; text-transform: uppercase; }
-.mo-meter { width: min(520px, 92%); margin: 26px auto 0; }
-.mo-row { display: flex; justify-content: space-between; align-items: baseline; font: 600 12px var(--sans); letter-spacing: 0.24em; text-transform: uppercase; color: var(--ink-2); }
-.mo-row b { margin-right: 12px; font: 300 34px var(--sans); letter-spacing: 0.02em; text-transform: none; color: var(--green-hi); }
-.mo-row em { font-style: normal; }
-/* One gradient the length of the whole bar, flowing; the Kp only uncovers more of it. */
-.mo-bar { position: relative; height: 8px; margin-top: 10px; background: rgba(244,248,246,0.18); transform: skewX(-18deg); }
-.mo-bar b { position: absolute; inset: 0; --k: 0%; clip-path: inset(0 calc(100% - var(--k)) 0 0); transition: clip-path 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
-  background: linear-gradient(90deg, #20634c, #43ab83 25%, #a2f6d3 50%, #43ab83 75%, #20634c) 0 0 / 200% 100%; animation: flow 3.5s linear infinite; }
-.mo-acts { display: flex; justify-content: center; gap: 22px; margin-top: 30px; }
-.mo-act { pointer-events: auto; display: grid; justify-items: center; gap: 10px; width: 120px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
-.mo-act i { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: rgba(6,14,12,0.55); box-shadow: inset 0 0 0 2px rgba(162,246,211,0.75);
-  transition: background 140ms ease-out, transform 100ms ease-out; }
-.mo-act:hover i { background: rgba(32,99,76,0.75); }
-.mo-act:active i { transform: scale(0.94); }
-.mo-act svg { width: 26px; height: 26px; fill: none; stroke: var(--green-hi); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.mo-act svg .dot { fill: var(--green-hi); stroke: none; }
-.mo-act span { display: inline-flex; align-items: center; font: 600 13px var(--sans); letter-spacing: 0.12em; }
+@keyframes mo-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes mo-out { to { opacity: 0; transform: translateY(-6px); } }
+.mo-kick { margin: 0; font: 600 12px var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--ink-2); }
+.mo-title { margin: 8px 0 0; font: 400 44px/1.15 var(--serif); letter-spacing: 0.01em; }
+.mo-line { margin: 6px 0 0; font: 500 14px var(--sans); color: var(--ink-2); }
+.mo-line b { font-weight: 600; color: var(--ink); }
+.mo-act { pointer-events: auto; display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: 600 14px var(--sans); text-shadow: inherit; cursor: pointer; }
 .mo-act kbd, .badge-pop kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; margin-right: 7px; padding: 0 6px; border: 0; border-radius: 5px;
-  font: 700 12px/1 var(--sans); color: var(--green-ink); background: var(--green); box-shadow: none; }
-.mo-edge { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity 1.4s ease;
-  box-shadow: inset 0 0 140px rgba(67,171,131,0.45), inset 0 0 40px rgba(102,223,176,0.25); }
+  font: 700 12px/1 var(--sans); color: var(--green-ink); background: var(--green); box-shadow: none; text-shadow: none; }
+.mo-edge { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity 1.4s ease; }
 .mo-edge.is-on { opacity: 1; }
 body.moment-on .sky-hint, body.moment-on .toast { opacity: 0; pointer-events: none; }
 body.is-looking #hud .moment { opacity: 0; }
+body.has-touch .moment { left: calc(17px + var(--safe-l)); top: calc(14px + var(--safe-t)); }
 body.has-touch .mo-act kbd { display: none; }
-body.has-touch .moment { top: calc(12px + var(--safe-t)); }
-body.has-touch .mo-kick { font-size: 10px; letter-spacing: 0.3em; }
-body.has-touch .mo-title { margin-top: 8px; font-size: clamp(30px, 7vw, 56px); }
-body.has-touch .mo-meter { width: min(360px, 80%); margin-top: 14px; }
-body.has-touch .mo-row b { font-size: 24px; }
-body.has-touch .mo-acts { margin-top: 16px; gap: 10px; }
-body.has-touch .mo-act { width: 84px; gap: 6px; }
-body.has-touch .mo-act i { width: 48px; height: 48px; }
-body.has-touch .mo-act svg { width: 22px; height: 22px; }
-body.has-touch .mo-act span { font-size: 12px; letter-spacing: 0.06em; }
-@media (min-width: 700px) and (min-height: 600px) { body.has-touch .moment { top: calc(64px + var(--safe-t)); } }
-@media (orientation: portrait) and (max-width: 600px) { body.has-touch .moment { top: calc(250px + var(--safe-t)); } }
-@media (max-height: 520px) { body.has-touch .mo-meter { display: none; } body.has-touch .mo-acts { margin-top: 10px; } }
+body.has-touch .mo-act { height: 44px; margin-top: 10px; padding: 0 18px; border-radius: 22px; background: rgba(6,14,12,0.55); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.55); }
+body.has-touch .mo-kick { font-size: 10px; }
+body.has-touch .mo-title { margin-top: 4px; font-size: 32px; }
+body.has-touch .mo-line { margin-top: 2px; font-size: 13px; }
 
 /* ---------- Badge earned: one small card drops in, the medal flips over once and catches the light ---------- */
 .badge-pop { position: absolute; left: 50%; top: calc(130px + var(--safe-t)); z-index: 4; display: flex; align-items: center; gap: 14px; pointer-events: none;
@@ -1220,7 +1198,7 @@ body.has-touch .bp-text p:last-child { margin-top: 2px; font-size: 11.5px; }
 @media (prefers-reduced-motion: reduce) {
   .badge-pop, .badge-pop::before, .bp-medal svg, .bp-medal::after, .bp-text > *, .moment, .infocard { animation: none; }
   .badge-pop.is-out { animation: none; opacity: 0; }
-  .info-board::after, .mo-bar b { animation: none; }
+  .info-board::after { animation: none; }
 }
 
 /* ---------- Badges in the notebook ---------- */
@@ -1404,7 +1382,6 @@ body.has-touch .bp-text p:last-child { margin-top: 2px; font-size: 11.5px; }
   /* Things that sat at the top move down past the tape. */
   body:not(.has-touch) .toast, body:not(.has-touch).sky-on .toast { top: calc(150px + var(--safe-t)); }
   body:not(.has-touch) .sky-hint { top: calc(96px + var(--safe-t)); }
-  body:not(.has-touch) .moment { top: calc(110px + var(--safe-t)); }
   body:not(.has-touch) .badge-pop { top: calc(130px + var(--safe-t)); border-radius: 6px; }
   body:not(.has-touch) .infocard { bottom: calc(230px + var(--safe-b)); }
   body:not(.has-touch) .nav { top: calc(150px + var(--safe-t)); left: calc(40px + var(--safe-l)); }
@@ -2896,8 +2873,6 @@ body:not(.has-touch) .qh-kp.is-calm { color: rgba(243, 245, 246, 0.85); }
 body:not(.has-touch) .hx-mark::after { box-shadow: 0 0 10px rgba(255, 255, 255, 0.6); }
 body:not(.has-touch) .mo-edge { box-shadow: inset 0 0 220px rgba(214, 224, 232, 0.26), inset 0 0 90px rgba(232, 238, 242, 0.18), inset 0 0 24px rgba(255, 255, 255, 0.2); animation-name: edge-breathe-white; }
 @keyframes edge-breathe-white { 50% { box-shadow: inset 0 0 260px rgba(214, 224, 232, 0.32), inset 0 0 110px rgba(232, 238, 242, 0.22), inset 0 0 30px rgba(255, 255, 255, 0.26); } }
-body:not(.has-touch) .mo-act i { background: rgba(10, 13, 16, 0.55); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.7); }
-body:not(.has-touch) .mo-bar b { background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0.75) 25%, #ffffff 50%, rgba(255,255,255,0.75) 75%, rgba(255,255,255,0.35)) 0 0 / 200% 100%; }
 
 /* ---------- Map, Journey, Learn and Together in the menu's floating panel (computers, while driving) ----------
    The same smoked glass, monospace and white choices as Settings, floating above the menu row, which

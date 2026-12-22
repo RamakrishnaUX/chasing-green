@@ -71,7 +71,7 @@ import { sfx, bindUiSfx, wakeUiSfx, preloadArrival } from './audio/uisfx.js';
 import { drawPostcard, sharePostcard, canvasBlob, download, captionFor } from './share/postcard.js';
 import { linkFor, readSharedSighting } from './share/link.js';
 import { ClipRecorder } from './share/recorder.js';
-import { dailyChallenge } from './challenges.js';
+import { dailyChallenge, NEAR as CHALLENGE_NEAR } from './challenges.js';
 import { track, tickPlay, countSighting, countStamp } from './analytics.js';
 import { roomLink } from './net/room.js';
 import { Together, DOING } from './ui/together.js';
@@ -212,8 +212,6 @@ let infoDismissed = null;
 let lastWhere = '';
 let auroraVisSmoothed = 0;
 const cloudOffset = new THREE.Vector2();
-const startGameHours = clock.gameHours;
-const startNight = clock.nightIndex;
 let fpsAcc = 0, fpsFrames = 0, autoDowngraded = false, boostGlowOn = false, coverWarmFrames = 3;
 
 // Behind an open menu the game is paused and blurred out of sight, so the island is drawn a
@@ -745,8 +743,10 @@ function facingLights() {
 function guaranteeLevel() {
   const G = CONFIG.aurora.guarantee;
   if (clock.midnightSun) return 0;
-  if (store.data.sightings.length > 0 || clock.nightIndex !== startNight) return 0;
-  const elapsed = clock.gameHours - startGameHours; // game hours (equal to real minutes at normal speed)
+  // Until the first lights are logged (a photo of a plain sky is not one). The window comes back at
+  // the same hour each night: a trip is picked up where it was left, so night one may be long gone.
+  if (store.auroras().length) return 0;
+  const since = clock.gameHours - CONFIG.time.startHour, elapsed = ((since % 24) + 24) % 24; // game hours (equal to real minutes at normal speed)
   if (elapsed < G.startMinutes || elapsed > G.startMinutes + G.maxMinutes) return 0;
   return smoothstep(G.startMinutes, G.startMinutes + 0.4, elapsed);
 }
@@ -929,6 +929,17 @@ function applyKick(dt) {
     rotShake *= Math.exp(-dt * 5);
   }
 }
+// The aurora moment: as the lights come out the view behind the car (or behind you on foot) lifts by
+// itself so the sky fills the screen, holds while the label is up, then settles back. It only
+// tilts: which way you face, and the steering, stay yours, and the car and road stay in view.
+const LIFT_UP = THREE.MathUtils.degToRad(19), LIFT_WIDE = 12; // how far it tilts, and how much wider it sees (degrees)
+let skyLift = 0;
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function liftToSky(dt, allowed) {
+  const up = allowed && hud.mo.t > 0 && !crashCam && !openingCam && !lessMotion.matches;
+  skyLift = clamp(skyLift + (up ? dt / 2.6 : -dt / 2.2), 0, 1);
+  if (skyLift > 0) camera.rotateX(LIFT_UP * skyLift * skyLift * (3 - 2 * skyLift));
+}
 function updateCameraInner(dt) {
   // The opening sweep is drawn as an offset on top of the follow camera. Take last frame's off
   // first, so the follow camera underneath carries on as if it had never been moved.
@@ -1000,9 +1011,10 @@ function updateCameraInner(dt) {
       if (u >= 1) { openingCam = null; camera.position.sub(openOff); openOff.set(0, 0, 0); }
     }
     camera.lookAt(camTarget);
+    liftToSky(dt, true);
     // (Knocks shake it in applyKick.)
     // Wider view at speed and under nitro.
-    const fov = CHASE_FOV + Math.min(1, jeep.speed / 60) * 6 + (jeep.boosting ? 8 : 0);
+    const fov = CHASE_FOV + Math.min(1, jeep.speed / 60) * 6 + (jeep.boosting ? 8 : 0) + skyLift * LIFT_WIDE;
     if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
   } else if (mode === 'lookup') {
     look.yaw -= l.dx * 0.005;
@@ -1050,7 +1062,8 @@ function updateCameraInner(dt) {
       camera.position.lerp(desired, Math.min(1, dt * (horse ? 4 + gal * 6 : 5)));
       camTarget.set(walker.pos.x, walker.pos.y + (horse ? 2.2 : 1.6), walker.pos.z);
       camera.lookAt(camTarget);
-      const fov = 52 + (horse ? gal * 7 : run * 4);
+      liftToSky(dt, !indoors);
+      const fov = 52 + (horse ? gal * 7 : run * 4) + skyLift * LIFT_WIDE;
       if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
     }
   }
@@ -1315,7 +1328,8 @@ function logSighting(a, { manual = false } = {}) {
 function checkChallenge(s) {
   const rec = store.data.challenges[challenge.key];
   if (rec?.done) return;
-  if (challenge.check(s)) {
+  const at = (...ids) => landmarks.list.some((l) => ids.includes(l.id) && Math.hypot(l.x - s.x, l.z - s.z) < CHALLENGE_NEAR);
+  if (challenge.check(s, at)) {
     store.data.challenges[challenge.key] = { id: challenge.id, done: new Date().toISOString() };
     track('challenge_complete', { challenge: challenge.id });
     haptics.play('success', 0);
@@ -1470,6 +1484,7 @@ infoMore.addEventListener('click', () => {
 });
 addEventListener('resize', () => { card.fitFor = null; });
 
+const CARD_HOLD = 7000;
 function updateLandmarks(p) {
   const near = landmarks.nearest(p.x, p.z), lm = near.lm;
   // From the helicopter a place counts once you come down to it, not while flying high over it.
@@ -1481,14 +1496,25 @@ function updateLandmarks(p) {
     if (store.stamp(lm.id)) {
       countStamp();
       track('landmark_stamp', { landmark: lm.id, landmark_name: lm.name, stamps_total: Object.keys(store.data.stamps).length });
-      hud.toast(`New stamp: ${lm.name}.`, { seconds: 4, priority: 2 });
+      // The road sign says it already, where it is about to show.
+      if (placeCards() === 'never' || (document.body.classList.contains('has-touch') && uprightPhone.matches)) hud.toast(`New stamp: ${lm.name}.`, { seconds: 4, priority: 2 });
       haptics.play('success', 0);
       if (card.current === lm) { card.stamp.innerHTML = stampSvg(lm.name, lm.glyph, true, 'card'); card.found.textContent = foundText(); $('info-found2').textContent = `${foundText()} found`; }
       badges.check();
     }
   }
-  if (dist < reach * 2.6) {
-    if (card.current !== lm) {
+  // The sign comes up when the place counts, never before: "New place found" and the stamp are the
+  // same moment. It then stays while you are around, and for at least CARD_HOLD if you drive on.
+  const cur = card.current;
+  const curGone = cur && cur !== lm ? Math.hypot(cur.x - p.x, cur.z - p.z) > (cur.reach || CONFIG.landmarkRadius) * 2.6 : dist > reach * 2.6;
+  if (cur && dist >= reach && curGone && (card.shownAt == null || card.el.hidden || performance.now() - card.shownAt > CARD_HOLD)) {
+    card.el.hidden = true;
+    document.body.classList.remove('card-on');
+    card.current = null;
+    if (infoDismissed === cur.id) infoDismissed = null;
+  }
+  if (dist < reach || card.current) {
+    if (dist < reach && card.current !== lm) {
       card.current = lm;
       card.name.textContent = lm.name;
       card.desc.textContent = lm.desc || '';
@@ -1511,19 +1537,15 @@ function updateLandmarks(p) {
     // Never while skydiving: on a phone the card sat over the Open button.
     // Phones show the same road sign as a computer, small at the top left (not on an upright phone,
     // where there is no room for it beside the controls).
-    card.el.hidden = infoDismissed === lm.id || !card.wanted || mode === 'sky' || (document.body.classList.contains('has-touch') && uprightPhone.matches);
+    const id = card.current.id;
+    card.el.hidden = infoDismissed === id || !card.wanted || mode === 'sky' || (document.body.classList.contains('has-touch') && uprightPhone.matches);
     document.body.classList.toggle('card-on', !card.el.hidden);
-    if (!card.el.hidden && (card.fitFor !== lm.id || card.fitW !== card.el.clientWidth)) fitCard();
+    if (!card.el.hidden && (card.fitFor !== id || card.fitW !== card.el.clientWidth)) fitCard();
     // The card tucks itself away after a while of driving so it never sits over the view for good.
     if (!card.el.hidden && started && !card.el.classList.contains('is-expanded')) {
       card.shownAt ??= performance.now();
-      if (performance.now() - card.shownAt > 12000) { infoDismissed = lm.id; card.el.hidden = true; }
+      if (performance.now() - card.shownAt > 12000) { infoDismissed = id; card.el.hidden = true; }
     }
-  } else {
-    card.el.hidden = true;
-    document.body.classList.remove('card-on');
-    card.current = null;
-    if (infoDismissed === lm.id) infoDismissed = null;
   }
   return { lm, dist };
 }
@@ -1604,7 +1626,7 @@ sheet.register('settings', openSettings);
 // Journey's overview: the trip so far, and tonight on the right.
 function journeyOverview() {
   const total = landmarks?.list.length || 57, found = Object.keys(store.data.stamps).filter((id) => !landmarks || landmarks.list.some((l) => l.id === id)).length;
-  const lights = store.data.sightings.filter((x) => x.type !== 'Sky' && x.type !== 'Night sky').length;
+  const lights = store.auroras().length;
   const got = Object.keys(store.data.badges || {}).length, rec = store.data.challenges[challenge.key];
   const win = clock.midnightSun ? 'Midnight sun: no aurora this month' : hud.nextWindowText ? `Lights likely around ${hud.nextWindowText}` : `${clock.m.name}: aurora chance ${clock.m.chance.toLowerCase()}`;
   const mid = `<div class="jr-mid">
@@ -2057,11 +2079,8 @@ const photo = new PhotoMode({
   onChange: (on) => { track(on ? 'photo_open' : 'photo_close'); if (on) hud.toast('Photo mode. Esc to leave.', { seconds: 2, priority: 2 }); },
 });
 function openPhoto() { if (started && !document.querySelector('dialog[open]') && mode !== 'sky') photo.open(); }
-$('mo-photo')?.addEventListener('click', () => openPhoto());
 function snapPostcard() { if (lastAurora && performance.now() - lastShot > 1200) logSighting(lastAurora, { manual: true }); }
 $('mo-look').addEventListener('click', () => { if (mode === 'chase' || mode === 'walk') toggleLookUp(); });
-$('mo-rec').addEventListener('click', () => toggleRecording());
-$('mo-card').addEventListener('click', () => snapPostcard());
 
 addEventListener('keydown', (e) => {
   if (!started || document.querySelector('dialog[open]')) return;
@@ -3528,23 +3547,29 @@ function frame(now) {
 // - Where you are is noted every few seconds for this tab (sessionStorage, which survives the page
 //   being reloaded in the same tab). If the page comes back within half an hour, the island loads
 //   (fast, its files are kept on the device by preload.js) with the car where you left it, and
-//   Start reads "Continue your drive".
+//   Start reads "Keep driving".
 // - If the drawing context is lost, the game holds still and says so, and carries on when the
 //   browser gives it back. On a phone the models' pictures were let go once uploaded (gltf.js),
 //   so the cars are rebuilt from their files (read from the device, not the network).
 const RESUME_KEY = 'chasing-green:resume';
 const resumeAt = (() => {
   try {
-    const r = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null');
-    return r && Date.now() - r.t < 30 * 60 * 1000 && Number.isFinite(r.x) && Number.isFinite(r.z) ? r : null;
+    const ok = (r) => (r && Number.isFinite(r.x) && Number.isFinite(r.z) ? r : null);
+    const tab = ok(JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'));
+    if (tab && Date.now() - tab.t < 30 * 60 * 1000) return tab;
+    // A new visit carries on from the last one, unless it is to join friends on their island.
+    return linkRoom ? null : ok(JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'));
   } catch { return null; }
 })();
 function saveResume() {
   if (!started || !jeep) return;
   try {
     const inCar = ride === 'car' && (mode === 'chase' || mode === 'lookup');
-    const p = inCar ? jeep.pos : mode === 'walk' ? walker.pos : jeep.pos;
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ x: p.x, z: p.z, heading: jeep.heading, onRoad: inCar, hours: clock.gameHours, t: Date.now() }));
+    const p = activePos();
+    const r = JSON.stringify({ x: p.x, z: p.z, heading: activeHeading(), onRoad: inCar && !jeep.boatOn, heli: mode === 'fly', hours: clock.gameHours, t: Date.now() });
+    sessionStorage.setItem(RESUME_KEY, r);
+    // Friends' islands run on the room's clock and are not where your own trip was left.
+    if (!together?.on) localStorage.setItem(RESUME_KEY, r);
   } catch { /* storage unavailable */ }
 }
 setInterval(saveResume, 5000);
@@ -3629,22 +3654,27 @@ const slowHint = setTimeout(() => {
 bootSoon(async () => {
   try {
     await buildWorld(startProgress);
+    // Back where you left off (see saveResume), before any helicopter is put down where the car is.
+    if (resumeAt) {
+      try {
+        const r = resumeAt;
+        if (r.onRoad === false) { const n = nearestRoadAnywhere(r.x, r.z); jeep.place(n.x, n.z, n.heading); } else jeep.place(r.x, r.z, r.heading);
+        if (Number.isFinite(r.hours)) clock.gameHours = r.hours;
+      } catch (e) { console.warn('resume', e); }
+    }
     // Back in the helicopter if that is what you last flew.
-    if (settings.vehicle === 'heli') await heli.ready.then(() => boardHeli(false)).catch(() => {});
+    if (settings.vehicle === 'heli') await heli.ready.then(() => {
+      boardHeli(false);
+      // Set down right where it was, road or not, unless that was over water.
+      const r = resumeAt;
+      if (r?.heli && ride === 'heli' && heightAt(r.x, r.z) > waterLevelAt(r.x, r.z) + 0.3) heli.place(r.x, r.z, r.heading || 0);
+    }).catch(() => {});
     // Your car starts as its real model, never the code-built stand-in: wait for its file (it has
     // been loading since the page opened), for at most half a minute.
     if (!modelReady(jeep.kind)) {
       startProgress(0.9, 4000, 'Parking your car');
       await Promise.race([whenModel(jeep.kind), new Promise((r) => setTimeout(r, 30000))]);
       if (ride === 'car' && modelReady(jeep.kind)) jeep.setType(jeep.kind);
-    }
-    // Back where you were if the phone closed the page mid-drive (see saveResume).
-    if (resumeAt && ride === 'car') {
-      try {
-        const r = resumeAt;
-        if (r.onRoad === false) { const n = nearestRoadAnywhere(r.x, r.z); jeep.place(n.x, n.z, n.heading); } else jeep.place(r.x, r.z, r.heading);
-        if (Number.isFinite(r.hours)) clock.gameHours = r.hours;
-      } catch (e) { console.warn('resume', e); }
     }
     // Park the camera behind the jeep for the intro view.
     camera.position.set(jeep.pos.x - Math.sin(jeep.heading) * 12, jeep.pos.y + 5, jeep.pos.z - Math.cos(jeep.heading) * 12);
@@ -3805,7 +3835,7 @@ const lobby = new Lobby({
   loaded: () => islandReady, started: () => started, begin: beginTrip,
   place: (start, slot) => placeForRound(start, slot, false),
   pos: () => { const p = activePos(); return { x: p.x, z: p.z, heading: activeHeading() }; },
-  soloLabel: () => (resumeAt ? 'Continue your drive' : 'Start driving'),
+  soloLabel: () => (resumeAt ? 'Keep driving' : 'Start driving'),
   setLabel: setStartLabel,
 });
 together.onRender = () => { rounds.render(); lobby.render(); };
