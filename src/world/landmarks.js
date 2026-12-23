@@ -89,7 +89,7 @@ const DESC = {
 export const LANDMARKS = [
   {
     id: 'seljalandsfoss', name: 'Seljalandsfoss', kind: 'waterfall', glyph: 'falls',
-    ll: [63.6156, -19.9886], away: 24,
+    ll: [63.6156, -19.9886], away: 32,
     legend: 'Its shy neighbour Gljúfrabúi, whose name means canyon dweller, hides inside a gorge a short walk north.',
     fact: 'The water drops about 60 metres, and a path runs right behind the curtain so you can see the falls from the inside.',
   },
@@ -580,45 +580,37 @@ function makeKirkjufell() {
     for (let i = 0; i < prof.length - 1; i++) if (y <= prof[i + 1][1]) { const t = (y - prof[i][1]) / (prof[i + 1][1] - prof[i][1]); return prof[i][0] + (prof[i + 1][0] - prof[i][0]) * t; }
     return 0;
   };
-  const LH = 3.1, BASE = 6; // layer height; below BASE the skirt is plain grassy slope
+  const LH = 3.4, BASE = 7; // layer height; below BASE the skirt is plain grassy slope
   const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-  const ledgeAt = (y) => (y < BASE ? 1 : sstep(0.58, 0.92, ((y - BASE) / LH) % 1));
   // Terraced radius: within a layer it holds the radius of the layer's foot (the cliff), then
   // steps in to the next layer's across the ledge.
   const RT = (y) => {
     if (y < BASE) return R(y);
     const L = Math.floor((y - BASE) / LH), y0 = BASE + L * LH;
-    return R(y0) + (R(Math.min(y0 + LH, 40.5)) - R(y0)) * ledgeAt(y);
+    return R(y0) + (R(Math.min(y0 + LH, 40.5)) - R(y0)) * sstep(0.45, 0.95, (y - y0) / LH);
   };
   const pts = [];
-  for (let y = 0; y < 40.4; y += 0.25) pts.push(new THREE.Vector2(R(y), y));
+  for (let y = 0; y < 40.4; y += 0.3) pts.push(new THREE.Vector2(R(y), y));
   pts.push(new THREE.Vector2(0, 40.5));
-  const geo = new THREE.LatheGeometry(pts, 120);
+  const SEG = 200, geo = new THREE.LatheGeometry(pts, SEG);
   const pos = geo.attributes.position;
-  const col = new Float32Array(pos.count * 3);
+  // Gullies run straight down from the crest, cutting through every layer: a few deep ones, more
+  // shallow ones between, sharp spurs standing between them. They are read off a circle, so they
+  // meet all the way round. (Gullies and layers of about the same size, crossing at right angles
+  // and painted green and black by turns, made the mountain look like a waffle.)
+  const ring = (a, f, o) => rockNoise(Math.cos(a) * f + o, Math.sin(a) * f + o * 1.7);
+  const ridge = (v) => 1 - Math.min(1, Math.abs(v) * 1.7);
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const r = Math.hypot(x, z);
-    const a = Math.atan2(z, x);
-    // Gullies and buttresses down the flanks; layers that wander up and down around the mountain.
-    const gully = rockNoise(a * 3.2, y * 0.08) * 0.07 + rockNoise(a * 9, y * 0.1) * 0.035 + rockNoise(a * 26, y * 0.3) * 0.015;
-    // The layers wander up and down around the mountain and are eroded more on some sides, so
-    // the steps read as weathered strata, not a built pyramid.
-    const wob = rockNoise(a * 0.9 + 5, 1.7) * 1.8 + rockNoise(a * 2.2 + 2, 3.1) * 0.6 + rockNoise(a * 5 + 1, y * 0.05) * 0.4;
-    const deep = 0.3 + 0.3 * (rockNoise(a * 1.6 + 9, y * 0.05) * 0.5 + 0.5);
-    const target = R(y) + (RT(y + wob) - R(y + wob)) * deep;
-    const k = r < 0.01 ? 1 : (target / Math.max(r, 1e-3)) * (1 + gully);
-    // Ledges come and go round the mountain: in places one cliff band runs into the next.
-    const ledge = ledgeAt(y + wob) * (0.45 + 0.55 * sstep(-0.35, 0.25, rockNoise(a * 2.6 + 7, y * 0.09)));
-    // Paint: olive and khaki grass on the ledges and skirt, dark basalt on the cliffs, with grass
-    // spilling down the gullies and pale streaks of scree.
-    const n = rockNoise(a * 30, y * 0.9) * 0.5 + 0.5, n2 = rockNoise(a * 4 + 3, y * 0.12) * 0.5 + 0.5;
-    const grass = [0.42 + 0.1 * n2, 0.42 + 0.06 * n2, 0.25 + 0.04 * n];
-    const rock = [0.19 + 0.08 * n2, 0.19 + 0.07 * n2, 0.19 + 0.06 * n2];
-    const spill = sstep(0.68, 0.85, rockNoise(a * 7 + 11, y * 0.05) * 0.5 + 0.5) * 0.45;
-    const g = clamp(Math.max(ledge, spill * (1 - sstep(30, 38, y))), 0, 1) * (1 - sstep(37.5, 40, y));
-    const scree = sstep(0.75, 0.9, rockNoise(a * 18, y * 0.03 + 4) * 0.5 + 0.5) * (1 - g) * 0.5;
-    for (let j = 0; j < 3; j++) col[i * 3 + j] = Math.pow(rock[j] + (grass[j] - rock[j]) * g + scree * 0.12, 2.2); // display colour to linear
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x, z), a = Math.atan2(z, x);
+    if (r < 0.01) continue;
+    const bend = ring(a, 1.5, y * 0.02) * 0.12, up = sstep(1, 12, y) * (1 - 0.6 * sstep(32, 40, y));
+    const spur = (ridge(ring(a + bend, 2.6, 3)) - 0.5) * 0.17 + (ridge(ring(a + bend, 7, 9)) - 0.5) * 0.08 + ring(a, 16, y * 0.06) * 0.025;
+    // The layers dip and wander round the mountain; each stands out on some sides and is buried in
+    // scree and turf on others.
+    const wob = ring(a, 0.8, 5) * 3.2 + ring(a, 3, 2) * 0.9;
+    const show = sstep(-0.25, 0.45, ring(a, 2.2, Math.floor((y + wob - BASE) / LH) * 1.9 + 0.4)) * 0.62;
+    const target = R(y) + (RT(y + wob) - R(y + wob)) * show;
+    const k = (target / r) * (1 + spur * up) + ring(a, 5, y * 0.25) * 0.012;
     pos.setX(i, x * k + y * 0.1);
     pos.setZ(i, z * k);
   }
@@ -631,9 +623,11 @@ function makeKirkjufell() {
     pos.setX(i, u * cu - v * su); pos.setZ(i, u * su + v * cu);
   }
   geo.translate(0, -2, 0);
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3));
   geo.computeVertexNormals();
-  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 }));
+  // Drawn with the land's own shader: turf on the skirt and ledges, basalt on the steps, scree and
+  // snow by the season, the same as the hills round it. (Its colours are the land's masks, all off.)
+  const m = new THREE.Mesh(geo, rockMaterial());
   m.userData.collideCircle = 21; // between its narrow flanks (19) and its long axis (28)
   m.userData.keepShape = true; // its own layered shape; no weathering pass
   return m;
@@ -734,6 +728,18 @@ export class Landmarks {
       if (r2) facing = Math.atan2(r2.px - x, r2.pz - z); // face the nearest road
       if (['lake', 'lagoon', 'beach', 'canyon', 'headland'].includes(def.kind)) facing = z < -150 * WS ? Math.PI : 0; // sea is north on the north coast
       if (def.facing != null) facing = def.facing;
+      // A glacier comes down its slope: turned, within a quarter circle of the road's direction, so the
+      // land rises most behind it and least from side to side. (Faced square to the road,
+      // Sólheimajökull lay across the hillside.)
+      if (def.model === 'glacier') {
+        let best = -Infinity; const f0 = facing;
+        for (let a = -1.5; a <= 1.51; a += 0.1) {
+          const f = f0 + a, s = Math.sin(f), c = Math.cos(f), h = (d, w) => heightAt(x - s * d + c * w, z - c * d - s * w);
+          let score = -Math.abs(a) * 1.5; const h0 = heightAt(x, z);
+          for (const d of [20, 40, 60, 80]) score += (Math.min(h(d, 0) - h0, d * 0.4) - Math.abs(h(d, 14) - h(d, -14)) * 0.5) / 4;
+          if (score > best) { best = score; facing = f; }
+        }
+      }
       return { ...def, desc: def.desc || DESC[def.id] || '', x, z, facing };
     });
     beforeBuild?.(this.list);
@@ -785,6 +791,9 @@ export class Landmarks {
       bath: (lx, lz, rx, rz, ly) => this.baths.push({ x: lm.x + lx * cs + lz * sn, z: lm.z - lx * sn + lz * cs, rx, rz, cs, sn, y: y + ly, lm }),
     };
     kit.makeWaterfall = (o) => genericFall(kit, o);
+    // A real tree here (trees.js: birch or spruce, in leaf, golden or bare with the month), standing at
+    // local height ly.
+    kit.plant = (lx, lz, kind, scale, ly = kit.ground(lx, lz)) => (lm.trees ||= []).push({ x: lm.x + lx * cs + lz * sn, z: lm.z - lx * sn + lz * cs, kind, scale, h: y + ly });
     // Keep the grass field out of a pool or riverbed here (local centre and radius).
     kit.clearGrass = (lx, lz, r) => (lm.grassClear ||= []).push({ x: lm.x + lx * cs + lz * sn, z: lm.z - lx * sn + lz * cs, r });
     const builders = {

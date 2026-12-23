@@ -248,12 +248,22 @@ async function loadTextures(renderer) {
       // Long sun shadows on the rocks too, so they darken with the land around them.
       mat.customProgramCacheKey = () => 'hd-rock';
       mat.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, sunUniforms());
+        Object.assign(shader.uniforms, sunUniforms(), { uSnowCover: HD.surface.uSnowCover });
         shader.vertexShader = shader.vertexShader
           .replace('#include <common>', '#include <common>\nvarying vec3 vHdW;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 hdWP = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nhdWP = instanceMatrix * hdWP;\n#endif\nvHdW = (modelMatrix * hdWP).xyz;');
         shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', `#include <common>\nvarying vec3 vHdW;\nuniform vec3 uSunDir; uniform float uSunUp;\n${HD_SUN_SHADOW}`)
+          .replace('#include <common>', `#include <common>\nvarying vec3 vHdW;\nuniform vec3 uSunDir; uniform float uSunUp; uniform float uSnowCover;\n${HD_SUN_SHADOW}`)
+          // The scan was made on sunlit brown stone, which came out orange here: Iceland's is grey basalt
+          // with a little rust and moss on it. In winter snow lies on top.
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          {
+            float l = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+            diffuseColor.rgb = mix(vec3(l) * vec3(0.95, 0.98, 1.0), diffuseColor.rgb, 0.3) * 0.82;
+            float up = (vec4(normal, 0.0) * viewMatrix).y;
+            float lie = smoothstep(0.45, 0.75, up + (l - 0.12) * 0.6) * smoothstep(0.35, 0.9, uSnowCover) * 0.94;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.85, 0.92), lie);
+          }`)
           .replace('#include <lights_fragment_end>', SHADE_DIRECT('vHdW', 'normalize((vec4(normal, 0.0) * viewMatrix).xyz)'));
       };
       HD.rocks.push({ geometry: normalise(o.geometry.clone().applyMatrix4(o.matrixWorld)), material: mat, big: i > 0 });
@@ -473,15 +483,15 @@ export function detailScene(root) {
       // one lookup, instead of tracing it per pixel: a field of overlapping columns traced 16 steps
       // a pixel over much of the screen.
       const landShadow = !!mat.userData.landShadow;
-      const key = `hd-detail-${c.layer}-${c.scale}-${c.k}${landShadow ? '-ls' : ''}`;
+      const key = `hd-detail-${c.layer}-${c.scale}-${c.k}${landShadow ? '-ls' : ''}${mat.userData.noSnow ? '-ns' : ''}`;
       mat.customProgramCacheKey = () => key;
       mat.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, terrainUniforms(), sunUniforms(), landShadow ? { uSunMap: HD.surface.uSunMap } : {});
+        Object.assign(shader.uniforms, terrainUniforms(), sunUniforms(), { uSnowCover: HD.surface.uSnowCover }, landShadow ? { uSunMap: HD.surface.uSunMap } : {});
         shader.vertexShader = shader.vertexShader
           .replace('#include <common>', '#include <common>\nvarying vec3 vHdW;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 hdWP = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nhdWP = instanceMatrix * hdWP;\n#endif\nvHdW = (modelMatrix * hdWP).xyz;');
         shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', `#include <common>\nvarying vec3 vHdW;\nuniform vec3 uSunDir; uniform float uSunUp;\n${landShadow ? 'uniform sampler2D uSunMap;' : ''}\n${HD_COMMON}\n${HD_SUN_SHADOW}`)
+          .replace('#include <common>', `#include <common>\nvarying vec3 vHdW;\nuniform vec3 uSunDir; uniform float uSunUp; uniform float uSnowCover;\n${landShadow ? 'uniform sampler2D uSunMap;' : ''}\n${HD_COMMON}\n${HD_SUN_SHADOW}`)
           .replace('#include <lights_fragment_end>', landShadow
             ? '#include <lights_fragment_end>\n{ float hdSh = uSunUp < 0.01 ? 1.0 : texture2D(uSunMap, ((vHdW.xz - uGridMin) / uGridStep + 0.5) / uGridN).r; reflectedLight.directDiffuse *= hdSh; reflectedLight.directSpecular *= hdSh; }'
             : SHADE_DIRECT('vHdW', 'normalize((vec4(normal, 0.0) * viewMatrix).xyz)'))
@@ -494,6 +504,14 @@ export function detailScene(root) {
               diffuseColor.rgb *= mix(vec3(1.0), hdRatio(a, ${c.layer}) * mix(1.0, ra.x, 0.5), hdFade * ${c.k.toFixed(2)});
               normal = normalize((viewMatrix * vec4(normalize(mix(hdWN, n, hdFade * ${c.k.toFixed(2)})), 0.0)).xyz);
               roughnessFactor = mix(roughnessFactor, ra.y, hdNear * 0.5);
+              // Winter's snow lies on whatever faces the sky, its edge broken by the stone's own
+              // texture, so a boulder, a ledge or a street is not bare in a white landscape.
+              ${mat.userData.noSnow ? 'if (false)' : 'if (uSnowCover > 0.01)'} {
+                float grain = dot(a, vec3(0.333)) - dot(hdMean[${c.layer}], vec3(0.333));
+                float lie = smoothstep(0.5, 0.78, hdWN.y + clamp(grain, -0.2, 0.2) * 0.8) * smoothstep(0.35, 0.9, uSnowCover) * 0.94;
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.85, 0.92), lie);
+                roughnessFactor = mix(roughnessFactor, 0.75, lie);
+              }
             }
           }`);
       };

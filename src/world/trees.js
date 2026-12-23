@@ -1030,6 +1030,8 @@ export class Trees {
       const h = ground(f.x, f.z, f.kind);
       if (h != null) plant(f.x, f.z, f.kind, f.scale, h);
     }
+    // Trees that belong to a landmark, where it wants them (kit.plant in landmarks.js).
+    for (const l of landmarks) for (const t of l.trees || []) if (roadDistAt(t.x, t.z) > roadClear) plant(t.x, t.z, t.kind, t.scale, t.h);
     // Copses of birch and willow here and there along the roads in the lowlands, most in the
     // sheltered valleys of the east and north.
     const nCopse = 220;

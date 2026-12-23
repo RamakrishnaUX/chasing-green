@@ -1,25 +1,57 @@
 import * as THREE from 'three';
 import { makeSpray, makeRainbow } from './falls.js';
-import { createWaterMaterial, createRiverMaterial, riverGeometry } from './materials.js';
+import { createWaterMaterial, createRiverMaterial, riverGeometry, surfaceUniforms, TABLE_NOISE } from './materials.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildChurch, buildSkaftafell } from './landmarks_more.js';
+import { buildChurch, buildSkaftafell, lump } from './landmarks_more.js';
 import { HD } from './hd.js';
 import { buildHvitserkur, buildGatklettur, buildDimmuborgir } from './nature.js';
 import { archMats, Batch, frame as aframe, addRoof, addGables, addWindow, budirChurch, streetHouse, lmGlass, SKIP } from './archkit.js';
 
+// The bank round a hot pool: turf and earth in the land's own shader, from just under the water at an
+// uneven edge, over a low lip, down into the ground wherever the ground is there. (It was a stone
+// disc with the pool on top.) The way up it is Landmarks.rimAt.
+export function poolBank(kit, cx, cz, r, wy) {
+  const SEG = 96, rows = [[-0.9, -0.7], [-0.15, -0.12], [0.35, 0.1], [0.9, 0.02], [1.8, -0.5], [3.2, null], [5, null]], pos = [], col = [], idx = [];
+  const ph = [kit.rand() * 6, kit.rand() * 6, kit.rand() * 6];
+  rows.forEach(([d, h], j) => {
+    for (let i = 0; i <= SEG; i++) {
+      const a = (i / SEG) * Math.PI * 2, w = Math.sin(a * 3 + ph[0]) * 0.28 + Math.sin(a * 7 + ph[1]) * 0.16 + Math.sin(a * 13 + ph[2]) * 0.08;
+      const R = r + d + w * (j < 4 ? 1 : 1.6), x = cx + Math.cos(a) * R, z = cz + Math.sin(a) * R, gr = kit.ground(x, z);
+      const y = h == null ? (j === rows.length - 1 ? gr - 0.5 : Math.min(gr + 0.12, wy - 0.3)) : wy + h + (j > 0 && j < 4 ? w * 0.12 : 0);
+      pos.push(x, j >= 4 && h != null ? Math.max(y, gr + 0.05) : y, z);
+      col.push(0, j < 3 ? 0.8 : 0.15 + 0.25 * Math.max(0, w), 0); // mossy dark rock at the water, turf outside
+    }
+  });
+  for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < SEG; i++) { const a = j * (SEG + 1) + i, b = a + SEG + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const m = M(geo, kit.rockMaterial());
+  m.userData.keepShape = true;
+  return m;
+}
+// Stones set along the water's edge, uneven in size and spacing, some half in the water.
+export function poolStones(kit, cx, cz, r, wy) {
+  const out = [];
+  for (let a = 0; a < Math.PI * 2;) {
+    const s = 0.22 + Math.pow(kit.rand(), 2) * 0.6, R = r + 0.15 + (kit.rand() - 0.4) * 0.7;
+    if (kit.rand() < 0.75) {
+      const g = new THREE.IcosahedronGeometry(s, 2), p = g.attributes.position, k = kit.rand() * 9;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i) / s, y = p.getY(i) / s, z = p.getZ(i) / s, n = 1 + 0.16 * Math.sin(x * 3.1 + k) * Math.sin(z * 2.7 + k * 2) + 0.08 * Math.sin(y * 6 + x * 4 + k); p.setXYZ(i, x * n * s * 1.25, y * n * s * 0.7, z * n * s); }
+      g.computeVertexNormals(); g.rotateY(kit.rand() * 6);
+      g.translate(cx + Math.cos(a) * R, wy + 0.02 + (kit.rand() - 0.5) * 0.12, cz + Math.sin(a) * R);
+      out.push(g);
+    }
+    a += (s * 2.1 + kit.rand() * 0.5) / r;
+  }
+  return mergeGeometries(out);
+}
+
+
 // Generic builders, chosen by a landmark's `model` field, with `params` for the details.
 const std = (color, rough = 0.85, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
 function M(geo, mat, x = 0, y = 0, z = 0) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; return m; }
-function lump(size, rand, flat = 0.7) {
-  const g = new THREE.IcosahedronGeometry(size, 1), p = g.attributes.position, k = [rand() * 6, rand() * 6, rand() * 6];
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const n = 1 + 0.25 * Math.sin(x * 2.3 / size + k[0]) * Math.sin(z * 1.9 / size + k[1]) + 0.15 * Math.sin(y * 3.1 / size + k[2]);
-    p.setXYZ(i, x * n, y * n * flat, z * n);
-  }
-  g.computeVertexNormals();
-  return g;
-}
 // Hásteinsvöllur's pitch: mown stripes and the markings, on a canvas spanning the turf (TW across
 // by TL along, metres), the pitch (W by L) in the middle. Canvas x runs across, y along.
 function pitchTexture(TW, TL, W, L) {
@@ -174,6 +206,7 @@ function rainbowStrip(kit, x0, z0, x1, z1, w = 5) {
   const g = new THREE.Group();
   const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(6, Math.round(L / 2)), dx = (x1 - x0) / L, dz = (z1 - z0) / L, nx = -dz, nz = dx;
   const mats = RAINBOW.map((c) => std(c, 0.75, 0, { polygonOffset: true, polygonOffsetFactor: -3 }));
+  for (const m of mats) m.userData.noSnow = true; // swept: the colours are what people come for
   for (let i = 0; i < n; i++) {
     const t0 = i / n, t1 = (i + 1) / n;
     for (let k = 0; k < 6; k++) {
@@ -319,6 +352,7 @@ function cobbleRainbow(kit, x0, z0, x1, z1, w = 4.4) {
       inst.setColorAt(n, c.set(col).multiplyScalar(0.85 + kit.rand() * 0.25)); n++;
     }
   }
+  inst.material.userData.noSnow = true; // swept, like Laugavegur's
   inst.count = n; inst.receiveShadow = true;
   return inst;
 }
@@ -332,7 +366,7 @@ function lamp(kit, x, z) {
   g.add(M(new THREE.SphereGeometry(0.16, 10, 8), bulb, x + 1.25, y + 5.0, z));
   return g;
 }
-function timberHouse(kit, x, z, { w = 7, d = 8, h = 6, wall = 0x1e1f22, roof = 0x8a8f94 } = {}) {
+export function timberHouse(kit, x, z, { w = 7, d = 8, h = 6, wall = 0x1e1f22, roof = 0x8a8f94 } = {}) {
   // A real house now (archkit.js): cladding, roof, windows, door and steps facing the street.
   return streetHouse(kit, x, z, { w, d, h, wall, roof, face: x < 0 ? 1 : -1 });
 }
@@ -359,12 +393,7 @@ export const EXTRA = {
       for (let k = -8; k <= 8; k++) g.add(M(new THREE.SphereGeometry(0.07, 6, 5), bulbs, k * 1.1, y - 0.12 - Math.abs(k) * 0.02, z));
     }
     // Trees around the church lawn.
-    const trunk = std(0xd9d3c6, 0.9), crown = std(0x4f7a2e, 0.9);
-    for (const [x, z] of [[-7, 2], [-9, -4], [8, 1], [9, -6], [-5, -11]]) {
-      const y = kit.ground(x, z), h = 3.5 + kit.rand() * 2;
-      g.add(M(new THREE.CylinderGeometry(0.1, 0.16, h, 6), trunk, x, y + h / 2, z));
-      const c = M(new THREE.IcosahedronGeometry(1.4 + kit.rand() * 0.6, 1), crown, x, y + h + 0.4, z); c.scale.y = 1.3; g.add(c);
-    }
+    for (const [x, z] of [[-7, 2], [-9, -4], [8, 1], [9, -6], [-5, -11]]) kit.plant(x, z, 'birch', 0.75 + kit.rand() * 0.3);
     return g;
   },
   rainbowStreet(kit) {
@@ -472,11 +501,17 @@ export const EXTRA = {
       if (!r.plateau && !r.foot) {
         const hw = widthAt(r.z) / 2;
         yy += ax < hw ? -0.45 * (1 - ax / hw) : 0.5 * Math.exp(-((ax - hw - 3) ** 2) / 10);
+        // Away from the river the ledges come and go: buried here under scree and turf, standing
+        // clear there, with hollows and spurs running down across them.
+        const t = THREE.MathUtils.clamp((r.z - zTop) / (zFoot - zTop), 0, 1), out = THREE.MathUtils.smoothstep(ax, hw + 2, hw + 12);
+        const bury = THREE.MathUtils.smoothstep(Math.sin(x * 0.09 + t * 5.1 + 1.7) + Math.sin(x * 0.21 - t * 9.3) * 0.7 + Math.sin(t * 17 + x * 0.05) * 0.5, -0.7, 0.8);
+        yy += (H + (base - H) * t - yy) * bury * out * 0.9 + (nz(x * 1.7, 6.1) * 1.8 + nz(x * 4.3, 2.4) * 0.7) * out * Math.sin(Math.PI * t);
       }
       // The hill slumps away to the sides and behind, down into the land.
       const fade = (1 - THREE.MathUtils.smoothstep(ax + nz(r.z, 2) * 20, 70, 170)) * THREE.MathUtils.smoothstep(r.z + nz(x, 5) * 15, -200, -150);
       yy = -6 + (yy + 6) * fade;
-      pos.push(x, yy, zz); col.push(0, 0, 0);
+      // Dark, wet rock under the water and close beside it.
+      pos.push(x, yy, zz); col.push(r.plateau || r.foot ? 0 : 0.85 * (1 - THREE.MathUtils.smoothstep(ax, widthAt(r.z) / 2 - 0.5, widthAt(r.z) / 2 + 3)), 0, 0);
     }
     const C = xs.length;
     for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < C - 1; i++) {
@@ -488,46 +523,56 @@ export const EXTRA = {
     hg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     hg.setIndex(idx); hg.computeVertexNormals();
     const hill = new THREE.Mesh(hg, kit.rockMaterial()); hill.receiveShadow = true; hill.castShadow = true;
+    hill.userData.keepShape = true; // the weathering pass (hd.js naturalize) pushed it out through its own water
     g.add(hill);
 
-    // Wet black rock under the water, then the water itself in two layers: each ledge's water
-    // starts glassy at its lip, breaks white down the riser and churns across the shelf below.
-    const wet = new THREE.MeshStandardMaterial({ color: 0x15181a, roughness: 0.2, metalness: 0.05 });
-    const ribbon = (extra, lift, out, perStep) => {
-      const P = [], U = [], I = [], N = 9;
-      let base = 0;
-      const strip = (pts) => {
-        for (const p of pts) for (let k = 0; k < N; k++) {
-          const u = k / (N - 1), d = 1 - p.v, w = (widthAt(p.z) + extra) * (1 + 0.08 * nz(p.z * 3.1, k === 0 ? 3 : 8));
-          // fallMaterial spreads the sheet by 14% toward each step's foot: take that back out here.
-          const spread = perStep ? 1 + d * 0.14 : 1;
-          const off = p.riser ? out : 0;
-          const st = Math.min(STEPS - 1, Math.floor((p.i - 1) / 3)), jw = perStep && p.i > 0 ? sw[st] : 1, jx = perStep && p.i > 0 ? sx[st] : 0;
-          const x = (u - 0.5) * w * jw / spread + jx;
-          P.push(x, p.y + J(x * spread, p.i) + lift, p.z + off); U.push(u, p.v);
+    // One sheet laid on the hillside itself, column by column, so it bends over every ledge as the rock
+    // does: it breaks into white strands down each riser and spreads thin and glassy over each shelf,
+    // ragged at its edges. (It was a stack of flat slats hanging in front of the hill.)
+    {
+      // It uses the hillside's own points, lifted a hand's breadth, so rock never shows through it.
+      const P = [], U = [], A = [], I = [], cols = xs.map((x, i) => i).filter((i) => Math.abs(xs[i]) <= wBot / 2 + 4), C1 = cols.length, first = rows.findIndex((r) => r.i === 0);
+      let run = 0;
+      prof.forEach((p, i) => {
+        if (i) run += Math.hypot(p.z - prof[i - 1].z, p.y - prof[i - 1].y);
+        const st = Math.max(0, Math.min(STEPS - 1, Math.floor((i - 1) / 3)));
+        for (const c of cols) {
+          const k = ((first + i) * xs.length + c) * 3, x = xs[c], hw = widthAt(p.z) / 2 * sw[st];
+          P.push(pos[k], pos[k + 1] + 0.14, pos[k + 2] + 0.14);
+          // Each ledge gathers the water and lets it go again a little to one side.
+          U.push((x - sx[st] * 0.5) * (wTop / 2) / hw * 1.35 + Math.sin(st * 2.4) * 0.3, run);
+          A.push(i % 3 === 1 ? 1 : i % 3 === 0 ? 0.85 : 0.45, 1.04 - Math.abs(x - sx[st] * 0.5) / hw);
         }
-        for (let j = 0; j < pts.length - 1; j++) for (let k = 0; k < N - 1; k++) {
-          const a = base + j * N + k, b = a + 1, c = a + N, e = c + 1; I.push(a, c, b, b, c, e);
-        }
-        base += pts.length * N;
-      };
-      if (perStep) {
-        for (let i = 0; i < STEPS; i++) {
-          const L = prof[i * 3], A = prof[i * 3 + 1], B = prof[i * 3 + 2], E = prof[i * 3 + 3];
-          const top = i === 0 ? 1 : 0.86;
-          strip([{ ...L, v: top, riser: true, i: i * 3 }, { ...A, v: 0.32, riser: true, i: i * 3 + 1 }, { ...B, v: 0.12, i: i * 3 + 2 }, { ...E, v: 0.0, i: i * 3 + 3 }]);
-        }
-      } else strip(prof.map((p, i) => ({ ...p, v: 1 - (p.z - zTop) / (zFoot - zTop), riser: false, i })));
+      });
+      for (let i = 0; i < prof.length - 1; i++) for (let k = 0; k < C1 - 1; k++) { const a = i * C1 + k, b = a + C1; I.push(a, b, a + 1, a + 1, b, b + 1); }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      geo.setAttribute('aRun', new THREE.Float32BufferAttribute(U, 2));
+      geo.setAttribute('aFall', new THREE.Float32BufferAttribute(A, 2));
       geo.setIndex(I); geo.computeVertexNormals();
-      return geo;
-    };
-    const rock = new THREE.Mesh(ribbon(4, 0.06, 0.12, false), wet); rock.userData.notGround = true; g.add(rock);
-    const sheet = new THREE.Mesh(ribbon(0, 0.3, 0.45, true), kit.fallMaterial(0xdbe9f2, 2.4, 0)); g.add(sheet);
-    const veil = new THREE.Mesh(ribbon(2.5, 0.6, 0.7, true), kit.fallMaterial(0xeef4f8, 3.3, 0)); g.add(veil);
-    sheet.renderOrder = 2; veil.renderOrder = 3;
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uTime = surfaceUniforms.uTime; sh.uniforms.uNoiseTex = surfaceUniforms.uNoiseTex;
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aRun; attribute vec2 aFall; varying vec2 vRun; varying vec2 vFall;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRun = aRun; vFall = aFall;');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vRun; varying vec2 vFall; uniform float uTime;\n${TABLE_NOISE}`)
+          .replace('#include <color_fragment>', `#include <color_fragment>
+            {
+              // Strands part and join on the way down (slow, fixed to the rock); foam slides down them.
+              vec2 w = vec2(g_nt(vRun * vec2(0.35, 0.12)), g_nt(vRun * vec2(0.9, 0.25) + 5.0)) - 0.5;
+              float x = vRun.x + w.x * 1.1 + w.y * 0.35;
+              float strand = g_nt(vec2(x * 0.9, vRun.y * 0.05 + w.y)) * 0.5 + g_nt(vec2(x * 2.7 + 9.0, vRun.y * 0.13 + w.x)) * 0.5;
+              float foam = g_nt(vec2(x * 4.0 + w.y * 3.0, vRun.y * 0.8 - uTime * 3.2)) * 0.6 + g_nt(vec2(x * 9.0, vRun.y * 1.9 - uTime * 4.6)) * 0.4;
+              float cover = smoothstep(0.68, 0.42, strand);
+              float edge = smoothstep(0.0, 0.16, vFall.y - (strand - 0.35) * 0.34);
+              float white = mix(0.55 + 0.25 * foam, 0.74 + 0.26 * foam, vFall.x);
+              diffuseColor.rgb = mix(vec3(0.34, 0.44, 0.48), vec3(0.93, 0.96, 0.98), white);
+              diffuseColor.a = edge * mix(0.35, 1.0, cover) * mix(0.62 + 0.3 * foam, 0.97, vFall.x);
+            }`);
+      };
+      mat.customProgramCacheKey = () => 'dynjandi-veil';
+      const veil = new THREE.Mesh(geo, mat); veil.renderOrder = 2; veil.receiveShadow = true; veil.userData.notGround = true; g.add(veil);
+    }
 
     // The river on the plateau, running in to the lip.
     const rpts = [];
@@ -569,13 +614,23 @@ export const EXTRA = {
     for (let i = 0; i < n; i++) {
       const x = n > 1 ? Math.cos(i * 1.7) * r * 1.3 : 0, z = -6 + (n > 1 ? Math.sin(i * 1.7) * r : 0);
       const y = kit.ground(x, z);
-      g.add(M(new THREE.CylinderGeometry(r + 1.2, r + 2, 0.7, 36), stone, x, y + 0.2, z));
-      const pool = M(new THREE.CircleGeometry(r, 36), water, x, y + 0.58, z); pool.rotation.x = -Math.PI / 2; g.add(pool);
+      g.add(poolBank(kit, x, z, r, y + 0.58));
+      g.add(M(poolStones(kit, x, z, r, y + 0.58), stone));
+      const pool = M(new THREE.CircleGeometry(r + 0.6, 48), water, x, y + 0.58, z); pool.rotation.x = -Math.PI / 2; g.add(pool);
+      kit.clearGrass(x, z, r + 1.2);
       kit.bath(x, z, r, r, y + 0.58);
       const s = kit.makeMist(50, r * 1.5, 7); s.material = s.material.clone(); s.material.opacity = 0.2; s.material.size = 5; s.position.set(x, y + 0.7, z);
       g.add(s); kit.steam(s);
     }
-    g.add(M(new THREE.BoxGeometry(2, 0.25, 14), deck, r + 3, kit.ground(r + 3, 2) + 0.5, 2));
+    // A boardwalk of planks along the pool's side, level with its rim, on a solid base down to the
+    // ground. (It was one long slab hanging beside it.)
+    {
+      const px = n > 1 ? r * 1.3 : 0, py = kit.ground(px, -6) + 0.58, bx = px + r + 1.7, planks = [];
+      for (let k = 0; k < 26; k++) { const b = new THREE.BoxGeometry(2.1, 0.07, 0.33); b.translate(bx, py + 0.1 + (kit.rand() - 0.5) * 0.012, -11 + k * 0.36); planks.push(b); }
+      g.add(M(mergeGeometries(planks), deck));
+      let low = Infinity; for (const [dx, dz] of [[-1, -11], [1, -11], [-1, -2], [1, -2]]) low = Math.min(low, kit.ground(bx + dx, dz));
+      const hh = py - low + 0.5; g.add(M(new THREE.BoxGeometry(1.9, hh, 9.2), stone, bx, py + 0.05 - hh / 2, -6.5));
+    }
     if (p.hut) {
       // The changing house: dark vertical boards on a concrete base, a row of windows towards the
       // pool, a door, a turf roof on a timber fascia, and a deck along the front.

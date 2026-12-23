@@ -206,7 +206,9 @@ float cDens(vec3 q, float cov, bool fine){
   float n = field * 0.55 + big * 0.33 + lumps * 0.12;
   // Flat bases; tops rounded and taller where a cell is thick.
   float prof = sstep(0.0, 0.1, hf) * sstep(0.35 + 0.6 * big, 0.15 + 0.3 * big, hf);
-  float dd = sstep(1.0 - cov - 0.06, 1.0 - cov + 0.22, n);
+  // Narrower the higher it goes, so a cloud is a heap and not a curtain hanging from its own outline.
+  float up = hf * hf * 0.2 * (1.0 - cov * 0.7);
+  float dd = sstep(1.0 - cov - 0.06 + up, 1.0 - cov + 0.22 + up, n);
   if (fine) dd -= vnoise(p * 0.06 + hf * 3.0) * 0.28 * (1.0 - dd);
   return clamp(dd, 0.0, 1.0) * prof;
 }
@@ -220,7 +222,8 @@ vec4 volClouds(vec3 d, float cov, vec3 sunCol, vec3 ambCol){
 #ifdef PANO
   // The panorama is drawn a slice at a time, so it can afford more steps and needs no dither
   // (a dither per texel would be stretched over many screen pixels into streaks).
-  const int N = 20;
+  // (At 20 the steps were 65 m apart, and every cloud showed them as a ladder of ghost copies.)
+  const int N = 44;
   float jit = 0.5;
 #else
   const int N = 12;

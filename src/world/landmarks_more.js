@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { harpaInterior, churchInterior, wall as hiddenWall, HARPA_DOOR, CHURCH_DOOR } from './halls.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createWaterMaterial, createRiverMaterial, riverGeometry, rockMaterial } from './materials.js';
+import { poolBank, poolStones, timberHouse } from './landmarks_extra.js';
 import { KERID, keridU, keridProfile, keridWob } from './geo.js';
 import { HD } from './hd.js';
 import { glacierIceMaterial } from './ice.js';
@@ -70,7 +71,7 @@ function gable(w, d, h, over = 0.4) {
   return g;
 }
 // A lumpy rock: subdivided sphere pushed in and out.
-function lump(size, rand, flat = 0.7, detail = 1) {
+export function lump(size, rand, flat = 0.7, detail = size > 1.5 ? 3 : size > 0.6 ? 2 : 1) {
   const g = new THREE.IcosahedronGeometry(size, detail);
   const p = g.attributes.position;
   const k = [rand() * 6, rand() * 6, rand() * 6];
@@ -79,8 +80,12 @@ function lump(size, rand, flat = 0.7, detail = 1) {
     const n = 1 + 0.25 * Math.sin(x * 2.3 / size + k[0]) * Math.sin(z * 1.9 / size + k[1]) + 0.15 * Math.sin(y * 3.1 / size + k[2]);
     p.setXYZ(i, x * n, y * n * flat, z * n);
   }
-  g.computeVertexNormals();
-  return g;
+  // Lit as one rounded stone, not as flat facets (each corner was lit by its own face alone).
+  g.deleteAttribute('uv'); g.deleteAttribute('normal');
+  const m = mergeVertices(g, size * 1e-3); m.computeVertexNormals();
+  const out = m.toNonIndexed(), np = out.attributes.position.count;
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(np * 2), 2));
+  return out;
 }
 // Vertex-coloured block, for banded cliffs (Hengifoss) and mossy walls.
 function bandedBox(w, h, d, colourAt) {
@@ -363,11 +368,11 @@ export function buildPerlan(kit) {
   const hill = knoll(kit, { top: 8, topR: 9, R: 34, color: 0x4f5d36 });
   g.add(hill.mesh);
   // Trees on the slopes.
-  const tree = std(0x2f4a26, 0.9);
-  for (let i = 0; i < 40; i++) {
-    const a = kit.rand() * Math.PI * 2, r = 14 + kit.rand() * 17, h = 3 + kit.rand() * 2;
+  for (let i = 0; i < 46; i++) {
+    const a = kit.rand() * Math.PI * 2, r = 15 + kit.rand() * 17;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    g.add(M(new THREE.ConeGeometry(0.9 + kit.rand() * 0.6, h, 7), tree, x, hill.heightAt(x, z) + h / 2 - 0.2, z));
+    const kind = kit.rand() < 0.45 ? 'spruce' : 'birch';
+    kit.plant(x, z, kind, 0.5 + kit.rand() * 0.35, hill.heightAt(x, z));
   }
   const tankMat = std(0xb9c0c6, 0.35, 0.65);
   for (let i = 0; i < 6; i++) {
@@ -562,8 +567,10 @@ export function buildHveravellir(kit) {
   const hot = createWaterMaterial(0x39b4d6, { roughness: 0.1, ripple: 0.2, shallow: [0.3, 0.75, 0.85], deep: [0.05, 0.4, 0.6], clarity: 0.2, foam: 0, depthAware: false, glow: 0.18 });
   for (const [x, z, r] of [[0, -6, 3], [-8, -12, 2], [7, -14, 2.4]]) {
     const y = kit.ground(x, z);
-    g.add(M(new THREE.CylinderGeometry(r + 1.4, r + 2.2, 0.6, 28), sinter, x, y + 0.2, z));
-    const pool = M(new THREE.CircleGeometry(r, 28), hot, x, y + 0.52, z);
+    g.add(poolBank(kit, x, z, r, y + 0.52));
+    g.add(M(poolStones(kit, x, z, r, y + 0.52), sinter));
+    kit.clearGrass(x, z, r + 1.2);
+    const pool = M(new THREE.CircleGeometry(r + 0.6, 36), hot, x, y + 0.52, z);
     pool.rotation.x = -Math.PI / 2;
     g.add(pool);
     kit.bath(x, z, r, r, y + 0.52);
@@ -572,10 +579,7 @@ export function buildHveravellir(kit) {
     s.position.set(x, y + 0.6, z);
     g.add(s); kit.steam(s, 0.8);
   }
-  const hut = M(new THREE.BoxGeometry(6, 3, 4), std(0x8c5a3c, 0.8), 12, kit.ground(12, 6) + 1.5, 6);
-  hut.userData.solid = true;
-  g.add(hut);
-  g.add(M(gable(6, 4, 1.8), std(0xa3281e, 0.55, 0.3), 12, kit.ground(12, 6) + 3, 6));
+  g.add(timberHouse(kit, 13, 6, { w: 5, d: 6.5, h: 3.2, wall: 0x6b3a28, roof: 0x3a3d42 }));
   return g;
 }
 
@@ -643,18 +647,12 @@ export function buildAsbyrgi(kit) {
   // The horseshoe's cliffs and the island Eyjan (nature.js).
   g.add(buildAsbyrgiRock(kit));
   // Birch woods on the canyon floor.
-  const trunk = std(0xd9d3c6, 0.9), crowns = [0x9c8a2e, 0xb58f35, 0x6f7a32, 0x8d6a2a].map((c) => std(c, 0.9));
-  for (let i = 0; i < 70; i++) {
-    const a = (kit.rand() - 0.5) * 3.6, r = kit.rand() * R * 0.8;
+  for (let i = 0; i < 90; i++) {
+    const a = (kit.rand() - 0.5) * 3.6, r = Math.sqrt(kit.rand()) * R * 0.82;
     const x = Math.sin(a) * r, z = -Math.cos(a) * r * 0.85 - 24;
     if (Math.abs(x) < 4.8 && z > -24 && z < 4) continue; // not on Eyjan
-    const y = kit.ground(x, z), h = 3 + kit.rand() * 3;
-    const t = M(new THREE.CylinderGeometry(0.08, 0.13, h, 5), trunk, x, y + h / 2, z);
-    t.userData.solidCircle = 0.4;
-    g.add(t);
-    const cr = M(new THREE.IcosahedronGeometry(1 + kit.rand() * 0.6, 1), crowns[i % 4], x, y + h, z);
-    cr.scale.y = 1.5;
-    g.add(cr);
+    if (Math.hypot(x, z + 58) < 8) continue; // nor in the pond
+    kit.plant(x, z, kit.rand() < 0.25 ? 'shrub' : 'birch', 0.55 + kit.rand() * 0.45);
   }
   const pond = M(new THREE.CircleGeometry(6, 28), createWaterMaterial(0x203d38, { shallow: [0.2, 0.36, 0.3], deep: [0.03, 0.1, 0.09], foam: 0.3, bowl: 1.5 }), 0, kit.ground(0, -58) + 0.3, -58);
   pond.rotation.x = -Math.PI / 2;
@@ -669,34 +667,45 @@ export function buildAsbyrgi(kit) {
 // thickening up the valley from a steep, rounded snout, its surface crossed by blue crevasses and
 // folded bands of black ash, dirtiest near the snout and the edges. It was a stretched box: a white
 // block with flat sides standing on the field. s: its scale (Sólheimajökull is a smaller tongue).
+// It is drawn with the land's own shader as glacier ice (the blue mask), so the ice, its grit and the
+// snow on it are the same as the ice cap it comes down from, and its margins fade into the land.
 function glacierTongue(kit, s = 1) {
-  const W = 42 * s, L = 140 * s, HMAX = 26 * s, z0 = -8 * s; // half-widths come from W; z runs back from the snout at z0
-  const NX = 32, NZ = 72, pos = [], col = [], idx = [], c = new THREE.Color();
+  const W = 58 * s, L = 140 * s, HMAX = 9 * s, z0 = -8 * s; // half-widths come from W; z runs back from the snout at z0
+  const NX = 60, NZ = 150, pos = [], col = [], idx = [], ss = THREE.MathUtils.smoothstep;
   const nz = (x, z) => Math.sin(x * 0.21 + Math.sin(z * 0.13) * 2) * Math.sin(z * 0.17 - x * 0.07) * 0.5 + 0.5;
+  const ph = [kit.rand() * 6, kit.rand() * 6, kit.rand() * 6];
+  // The ice fills its valley: down the middle it follows the ground, never dipping on the way down, and
+  // from side to side it lies nearly level, meeting the hillsides where they rise through it.
+  const mid = [];
+  for (let j = 0; j <= NZ; j++) { const v = Math.pow(j / NZ, 1.15), z = z0 - v * L, x = Math.sin(v * 5) * 3 * s; mid.push(Math.max(kit.ground(x, z), j ? mid[j - 1] : -1e9)); }
+  // The snout is lobed and ragged, not a straight end; the sides wander.
+  const wander = (v, sd) => Math.sin(v * 9 + ph[0] + sd * 2) * 2.2 + Math.sin(v * 23 + ph[1] * sd) * 1.1;
   for (let j = 0; j <= NZ; j++) {
-    const v = j / NZ, z = z0 - v * L;
-    // Width: narrow at the snout, opening up the valley. Thickness: a steep rounded front, then a
-    // long rise, easing off toward the back (where it runs on up into the ice cap, out of sight).
-    const half = (W / 2) * (0.62 + 0.55 * Math.pow(v, 0.7));
-    const thick = HMAX * (1 - Math.exp(-v * 9)) * (0.35 + 0.65 * v) * (1 - THREE.MathUtils.smoothstep(v, 0.86, 1.0) * 0.9);
+    const v = Math.pow(j / NZ, 1.15);
+    const half = (W / 2) * (0.6 + 0.6 * Math.pow(v, 0.7));
     for (let i = 0; i <= NX; i++) {
-      const u = (i / NX) * 2 - 1, x = u * half + Math.sin(v * 5) * 3 * s;
-      const across = Math.sqrt(Math.max(0, 1 - u * u)), body = Math.pow(across, 0.7);
-      // Crevasses in fields where the ice is stretched, not evenly across the whole tongue.
-      const crev = Math.pow(Math.abs(Math.sin(z * 0.55 / s + Math.sin(x * 0.18 / s) * 2.2 + u * 1.5 + nz(x * 0.4, z * 0.3) * 4)), 14) * THREE.MathUtils.smoothstep(nz(x * 0.13 / s + 7, z * 0.09 / s), 0.5, 0.8);
-      const g0 = kit.ground(x, z);
-      let y = g0 - 1.2 * s + (thick + 1.2 * s) * body - crev * 0.9 * s * body + (nz(x, z) - 0.5) * 0.8 * s * body;
+      const u = (i / NX) * 2 - 1;
+      const x = u * half + Math.sin(v * 5) * 3 * s + (wander(v, u < 0 ? -1 : 1) * Math.abs(u)) * s;
+      const lobe = (Math.sin(u * 4.2 + ph[2]) * 2.4 + Math.sin(u * 9.5 + ph[1]) * 1.1) * s * (1 - ss(v, 0, 0.2)) + u * u * -9 * s * (1 - ss(v, 0, 0.4));
+      const z = z0 - v * L + lobe;
+      const thick = HMAX * (1 - Math.exp(-v * 4)) * (0.55 + 0.45 * v) * (1 - ss(v, 0.6, 1.0) * 0.95);
+      const across = Math.sqrt(Math.max(0, 1 - u * u)), body = Math.pow(across, 1.4);
+      // Crevasses: arcs across the flow, bowed down the valley (the middle moves fastest), in fields
+      // where the ice is stretched, and splayed near the margins. Between them the ice stands in
+      // blocks (seracs), highest over the steep front.
+      const q = z / s - u * u * 7 + nz(x * 0.5 / s, z * 0.3 / s) * 3, field = ss(nz(x * 0.13 / s + 7, z * 0.07 / s), 0.35, 0.7);
+      const cr = Math.pow(1 - Math.abs(Math.sin(q * 0.52)), 5) * (0.35 + 0.65 * field);
+      const cross = Math.pow(1 - Math.abs(Math.sin(x * 0.42 / s + nz(z * 0.2, x * 0.3) * 4)), 6) * field;
+      const rough = (nz(x * 1.7 / s, z * 1.5 / s) - 0.5) * 1.3 + (nz(x * 4.1 / s + 3, z * 3.7 / s) - 0.5) * 0.5;
+      const g0 = kit.ground(x, z), bed = g0 + THREE.MathUtils.clamp(mid[j] - g0, -3, 2.5) * 0.7 * body;
+      let y = bed - 0.9 * s + (thick + 0.9 * s) * body + (rough - Math.max(cr * 3.4, cross * 2.4)) * s * body * ss(v, 0.01, 0.1);
       if (i === 0 || i === NX || j === NZ) y = g0 - 1.5 * s; // margins and back edge under the land
       pos.push(x, y, z);
-      // Clean white ice up the middle, blue in the crevasses, grey grit to the margins and snout.
-      const dirt = THREE.MathUtils.clamp((1 - across) * 1.6 + (1 - THREE.MathUtils.smoothstep(v, 0, 0.18)) * 0.7, 0, 1);
-      c.setRGB(0.86, 0.91, 0.96).lerp(new THREE.Color(0.4, 0.4, 0.41), dirt * 0.85);
-      if (crev > 0.35) c.lerp(new THREE.Color(0.36, 0.6, 0.76), 0.55 * (1 - dirt));
-      // Faint bands of old ash, folded by the flow, here and there.
-      const ash = THREE.MathUtils.smoothstep(Math.sin(z * 0.11 / s + x * 0.03 / s + nz(x * 0.2, z * 0.15) * 5), 0.93, 0.99) * THREE.MathUtils.smoothstep(nz(x * 0.05 + 3, z * 0.04), 0.45, 0.7);
-      c.multiplyScalar(1 - 0.4 * ash);
-      c.convertSRGBToLinear();
-      col.push(c.r, c.g, c.b);
+      // Ice, giving way to dark till and grit at the margins, the snout and along the medial moraine.
+      const edge = Math.max(1 - ss(across, 0.25, 0.62), (1 - ss(v, 0.0, 0.16 + 0.1 * nz(x * 2, z))) * (0.45 + 0.4 * nz(x * 1.3 + 4, z * 0.9)));
+      const medial = Math.exp(-(((x / s) - 5 - Math.sin(v * 6) * 3) ** 2) / 2.2) * 0.35 * ss(nz(x * 1.1, z * 0.9), 0.3, 0.8);
+      const till = Math.min(1, Math.max(edge * 0.92, medial));
+      col.push(till * 0.5 + (1 - till) * Math.min(0.75, Math.max(cr, cross) * 0.95), 0, (1 - till) * (1 - 0.35 * Math.max(cr, cross)));
     }
   }
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, b = a + NX + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
@@ -705,7 +714,7 @@ function glacierTongue(kit, s = 1) {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const ice = M(geo, std(0xffffff, 0.38, 0, { vertexColors: true }));
+  const ice = M(geo, rockMaterial());
   ice.userData.keepShape = true;
   return ice;
 }
@@ -713,9 +722,18 @@ function glacierTongue(kit, s = 1) {
 export function buildSkaftafell(kit, s = 1) {
   const g = new THREE.Group();
   g.add(glacierTongue(kit, s));
-  // Dark moraine in front, and a signpost.
-  const moraine = std(0x3b3a38, 0.95);
-  for (let i = 0; i < 16; i++) { const x = (-14 + i * 1.9) * s, z = (-4 - kit.rand() * 3) * s; g.add(M(lump((1.5 + kit.rand() * 2) * s, kit.rand, 0.5), moraine, x, kit.ground(x, z), z)); }
+  // The terminal moraine: rubble the ice has pushed up in front of it, a few big blocks among many
+  // small ones, in a broken arc sunk into the ground. (It was a string of equal boulders.)
+  const moraine = std(0x4a4845, 0.95), geos = [], z0m = -4 * s;
+  for (let i = 0; i < 150; i++) {
+    const u = (kit.rand() * 2 - 1) * (0.7 + kit.rand() * 0.35), x = u * 18 * s, z = (-6 + kit.rand() * kit.rand() * 13 - u * u * 8) * s;
+    const size = (0.18 + Math.pow(kit.rand(), 4) * 1.5) * s;
+    if (kit.roadDist(x, z) < 6 + size) continue;
+    if (kit.ground(x, z) > kit.ground(0, z0m) + 5 * s) continue; // not up the next hillside
+    const b = lump(size, kit.rand, 0.35 + kit.rand() * 0.3); b.rotateY(kit.rand() * 6); b.scale(1, 0.7, 0.8 + kit.rand() * 0.5);
+    b.translate(x, kit.ground(x, z) - size * 0.1, z); geos.push(b);
+  }
+  g.add(M(mergeGeometries(geos), moraine));
   const wood = std(0x6b4e32, 0.85);
   g.add(M(new THREE.BoxGeometry(0.25, 2.6, 0.25), wood, 6, kit.ground(6, 8) + 1.3, 8));
   g.add(M(new THREE.BoxGeometry(2.6, 0.9, 0.12), wood, 6, kit.ground(6, 8) + 2.4, 8));

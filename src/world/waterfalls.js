@@ -267,6 +267,7 @@ function gorgePath(kit, { R, len, flare = 1.5, H, W, wetPad = 2.5, notch = 1.5, 
 // is drawn but not ground, and hidden walls follow the back of the hollow at foot height. The
 // rest of the cliff stays solid, climbable rock.
 function walkBehindCliff(kit, g, path, opts, inCave) {
+  path.forEach((p, i) => { p.prev = path[i - 1]; p.next = path[i + 1]; p.along = i ? path[i - 1].along + Math.hypot(p.x - path[i - 1].x, p.z - path[i - 1].z) : 0; });
   const parts = [[]];
   let cur = null;
   for (const p of path) {

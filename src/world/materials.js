@@ -122,6 +122,20 @@ export const TABLE_NOISE = /* glsl */ `
 uniform sampler2D uNoiseTex;
 float g_nt(vec2 p){ vec2 i = floor(p), f = p - i; return textureLod(uNoiseTex, (i + f * f * (3.0 - 2.0 * f) + 0.5) * ${(1 / NOISE_SIZE).toFixed(8)}, 0.0).r; }
 float g_ft(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * g_nt(p); p = p * 2.07 + 13.7; a *= 0.5; } return s; }
+// The same noise with its slope: (value, d/dx, d/dy), worked out from the table's four numbers in full
+// precision. Bumps are lit from this. Lighting them from the difference between neighbouring pixels
+// instead (dFdx) read the graphics card's own filtering, which moves in 256 steps, as a dotted grain
+// all over the land.
+vec3 g_nd(vec2 p){
+  vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
+  ivec2 c = ivec2(i), k = ivec2(${NOISE_SIZE - 1});
+  float a = texelFetch(uNoiseTex, c & k, 0).r, b = texelFetch(uNoiseTex, (c + ivec2(1, 0)) & k, 0).r;
+  float d = texelFetch(uNoiseTex, (c + ivec2(0, 1)) & k, 0).r, e = texelFetch(uNoiseTex, (c + ivec2(1, 1)) & k, 0).r;
+  return vec3(mix(mix(a, b, u.x), mix(d, e, u.x), u.y), du.x * mix(b - a, e - d, u.y), du.y * mix(d - a, e - b, u.x));
+}
+// A ridge (1 along the noise's middle value, falling away either side) with its slope; the crest is
+// rounded a little, so it catches the light as a crest and not as a drawn line.
+vec3 g_rd(vec2 p){ vec3 n = g_nd(p); float s = n.x * 2.0 - 1.0; return vec3(1.0 - abs(s), n.yz * (-2.0 * s / sqrt(s * s + 0.012))); }
 #define g_n g_nt
 #define g_f g_ft
 `;
@@ -133,12 +147,14 @@ const TERRAIN_COLOR = /* glsl */ `
 float tBump; float tRough; float tSpark;
 // Fall-line relief on steep ground (0 on flat), turned into light and shade by the normal chunk.
 float tFlute;
+vec3 tFluteG; // its slope over the ground, in the world's axes
 // Gullies and spurs running straight down a slope: ridged noise, stretched about six times
 // longer down the slope than across it, so spurs come to sharp crests between broad gullies.
-float fluteN(vec2 q, float lod){
-  float a = 1.0 - abs(g_n(vec2(q.x * 0.045, q.y * 0.0075)) * 2.0 - 1.0);
-  float b = 1.0 - abs(g_n(vec2(q.x * 0.13 + 5.3, q.y * 0.021)) * 2.0 - 1.0);
-  return a * a * 0.7 + mix(0.5, b, 0.4 + 0.6 * lod) * 0.3;
+// Returned with its slope across and down q, for lighting it: (height, d/dx, d/dy).
+vec3 fluteN(vec2 q, float lod){
+  vec3 a = g_rd(vec2(q.x * 0.045, q.y * 0.0075)), b = g_rd(vec2(q.x * 0.13 + 5.3, q.y * 0.021));
+  float k = 0.4 + 0.6 * lod;
+  return vec3(a.x * a.x * 0.7 + mix(0.5, b.x, k) * 0.3, 1.4 * a.x * a.yz * vec2(0.045, 0.0075) + 0.3 * k * b.yz * vec2(0.13, 0.021));
 }
 // Layer weights, read by the realistic (desktop) shader to blend its scanned textures.
 float tEarthW; float tRockW; float tSnowW; float tLavaW; float tSandW;
@@ -160,6 +176,15 @@ float tpFine(vec3 p){
   if (tpW.x > 0.0) v += (g_n(p.zy * 0.6 + 3.3) * 0.6 + g_n(p.zy * 2.1) * 0.4) * tpW.x;
   if (tpW.z > 0.0) v += (g_n(p.xy * 0.6 + 7.7) * 0.6 + g_n(p.xy * 2.1) * 0.4) * tpW.z;
   return v;
+}
+// How much of that fine grain is raised here, and its slope in the world's axes, for lighting it.
+float tFineW;
+vec3 tpFineG(vec3 p){
+  vec3 g = vec3(0.0);
+  if (tpW.y > 0.0) { vec2 d = g_nd(p.xz * 0.6).yz * 0.36 + g_nd(p.xz * 2.1).yz * 0.84; g += vec3(d.x, 0.0, d.y) * tpW.y; }
+  if (tpW.x > 0.0) { vec2 d = g_nd(p.zy * 0.6 + 3.3).yz * 0.36 + g_nd(p.zy * 2.1).yz * 0.84; g += vec3(0.0, d.y, d.x) * tpW.x; }
+  if (tpW.z > 0.0) { vec2 d = g_nd(p.xy * 0.6 + 7.7).yz * 0.36 + g_nd(p.xy * 2.1).yz * 0.84; g += vec3(d, 0.0) * tpW.z; }
+  return g;
 }
 #endif
 vec3 terrainColor(vec3 masks, vec3 p, vec3 nrm, float dist){
@@ -216,6 +241,9 @@ vec3 terrainColor(vec3 masks, vec3 p, vec3 nrm, float dist){
 #endif
   col *= 0.8 + 0.34 * mix(0.5, streak, detail) + 0.12 * (nF - 0.5);
   tBump = streak * 0.08 * detail;
+#ifndef HD_ROCK
+  tFineW = 0.0;
+#endif
   tRough = 0.95;
   // Fall-line fluting: rain, frost and meltwater cut Iceland's steep slopes into gullies and
   // spurs running straight downhill (the old look painted level basalt bands instead, which read
@@ -225,8 +253,15 @@ vec3 terrainColor(vec3 masks, vec3 p, vec3 nrm, float dist){
   float steepF = smoothstep(0.16, 0.42, slope);
   vec2 sw = abs(nrm.xz) + 1e-4; sw /= sw.x + sw.y;
   sw = smoothstep(0.2, 0.8, sw); sw /= sw.x + sw.y;
-  float flute = steepF > 0.0 ? sw.x * fluteN(p.zy + 17.0, lod) + sw.y * fluteN(p.xy, lod) : 0.5;
+  vec3 fz = steepF > 0.0 && sw.x > 0.0 ? fluteN(p.zy + 17.0, lod) : vec3(0.0), fx = steepF > 0.0 && sw.y > 0.0 ? fluteN(p.xy, lod) : vec3(0.0);
+  float flute = steepF > 0.0 ? sw.x * fz.x + sw.y * fx.x : 0.5;
   tFlute = flute * steepF;
+  // How steep the ground is only scales the relief: its own change from point to point is left out,
+  // as it runs straight across each triangle and drew every one of them as a flat facet.
+  tFluteG = vec3(0.0);
+  if (steepF > 0.0) {
+    tFluteG = (sw.x * vec3(0.0, fz.z, fz.y) + sw.y * vec3(fx.yz, 0.0)) * steepF;
+  }
   float fluteC = 1.0;
 #ifdef HD_ROCK
   // Up close the scanned rock and turf carry their own grain; the fluting's colour fades in with distance.
@@ -238,6 +273,11 @@ vec3 terrainColor(vec3 masks, vec3 p, vec3 nrm, float dist){
   tEarthW = smoothstep(0.14, 0.32, slope) * 0.8;
   col = mix(col, mix(vec3(0.38, 0.30, 0.21), olive * 0.8, nM) * (0.85 + 0.3 * nF), tEarthW);
   vec3 rockDark = vec3(0.16, 0.15, 0.15), rockWarm = vec3(0.36, 0.27, 0.21), rockGrey = vec3(0.42, 0.42, 0.42);
+#ifdef HD_ROCK
+  // Basalt is grey; the brown tuff between is only a little warm. (Browner, every cliff went orange
+  // under a low sun.)
+  rockWarm = vec3(0.325, 0.29, 0.262);
+#endif
   // Rock tone in broad irregular patches (dark lava, brown tuff, grey scree), never level bands.
   float tone = g_n(p.xz * 0.011 + p.y * 0.006 + 4.0) * 0.55 + nM * 0.45;
   vec3 rock = mix(rockDark, rockWarm, smoothstep(0.2, 0.85, tone) * 0.7 + nF * 0.15 * detail);
@@ -257,7 +297,11 @@ vec3 terrainColor(vec3 masks, vec3 p, vec3 nrm, float dist){
   // Big, slow variation so whole mountainsides are not one flat colour.
   rock *= 0.85 + 0.3 * g_n(p.xz * 0.0025 + 11.0);
   col = mix(col, rock, rockAmt);
+#ifdef HD_ROCK
   tBump = mix(tBump, nF * 0.35 * lod, rockAmt);
+#else
+  tBump *= 1.0 - rockAmt; tFineW = mix(tFineW, 0.35 * lod, rockAmt);
+#endif
   tRough = mix(tRough, 0.88, rockAmt);
   // Snow: settles on gentler ground above the snow line, and lingers in the gullies.
   float line = uSnowLine + (nL - 0.5) * 16.0 + (nM - 0.5) * 6.0;
@@ -293,7 +337,13 @@ vec3 terrainColor(vec3 masks, vec3 p, vec3 nrm, float dist){
   // Wind ripples (sastrugi) up close and soft drifts further out.
   float ripples = sin(dot(p.xz, vec2(1.1, 0.45)) * 2.2 + nF * 4.0) * 0.5 + 0.5;
   tBump = mix(tBump, ripples * 0.1 * detail + snowPatch * 0.2 * lod, snow);
-  tSpark = snow * detail * step(0.9965, g_h(floor(p.xz * 9.0) + floor(p.y * 9.0)));
+#ifndef HD_ROCK
+  tFineW *= 1.0 - snow;
+#endif
+  // Glints: single crystals a couple of centimetres across, near the eye only. (They were 11 cm
+  // squares out to 75 m, which read as white confetti lying on the snow.)
+  float glint = 1.0 - smoothstep(5.0, 16.0, dist);
+  tSpark = glint > 0.0 ? snow * glint * step(0.9975, g_h(floor(p.xz * 42.0))) : 0.0;
   tRough = mix(tRough, 0.62, snow);
   // Rhyolite mountains: banded reds, ochres, greens and greys on the slopes around Landmannalaugar.
   float rhy = uRhyolite.z > 0.0 ? 1.0 - smoothstep(uRhyolite.z * 0.6, uRhyolite.z, length(p.xz - uRhyolite.xy)) : 0.0;
@@ -318,7 +368,11 @@ vec3 terrainColor(vec3 masks, vec3 p, vec3 nrm, float dist){
   vec3 lava = mix(vec3(0.13, 0.13, 0.12), lavaMoss, smoothstep(0.35, 0.7, nM) * (0.7 + 0.3 * nF));
   tLavaW = masks.g * (1.0 - max(snow * 0.6, blanket * 0.9));
   col = mix(col, lava, tLavaW);
+#ifdef HD_ROCK
   tBump = mix(tBump, nF * 0.4 * lod, masks.g);
+#else
+  tBump *= 1.0 - masks.g; tFineW = mix(tFineW, 0.4 * lod, masks.g);
+#endif
   // Glacier ice, with blue in the crevasses and grey ash bands.
   vec3 ice = mix(vec3(0.9, 0.94, 0.97), vec3(0.6, 0.76, 0.87), smoothstep(0.5, 0.8, nM) * 0.7);
   // Grit and old ash melt out in irregular patches and streaks (not the level bands it had).
@@ -352,6 +406,11 @@ vec3 bumpNormal(vec3 n, float h, float k){
   // On distant ground some GPUs round these tiny values to zero; fall back to the plain normal.
   float l2 = dot(r, r);
   return (l2 > 1e-20 && l2 == l2) ? r * inversesqrt(l2) : n;
+}
+// The same tilt from a slope already known, in the world's axes (g: rise per metre).
+vec3 reliefNormal(vec3 n, vec3 g){
+  vec3 v = (viewMatrix * vec4(g, 0.0)).xyz;
+  return normalize(n - (v - dot(v, n) * n));
 }`;
 
 let sharedRock = null;
@@ -378,7 +437,7 @@ export function createTerrainMaterial() {
         ? 'vec3 tCol = terrainColor(vColor, vWPos, normalize(vWNrm), length(vViewPosition));\nhdDetail(vColor, vWPos, normalize(vWNrm), length(vViewPosition));\ndiffuseColor.rgb = hdNature(tCol, vWPos, length(vViewPosition)) * hdA * cloudShade(vWPos);'
         : 'diffuseColor.rgb = hdNature(terrainColor(vColor, vWPos, normalize(vWNrm), length(vViewPosition)), vWPos, length(vViewPosition)) * cloudShade(vWPos);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(0.9, 0.95, 1.0) * tSpark * uSunUp * 1.5;')
-      .replace('#include <roughnessmap_fragment>', (hd ? 'float roughnessFactor = hdR;' : 'float roughnessFactor = tRough;') + '\n// Wet ground: spots, then patches, then wet all over: darker, richer and a little glossier.\nfloat gWetC = wetCover(vWPos.xz, uWet, length(vViewPosition));\nroughnessFactor = mix(roughnessFactor, 0.42, gWetC * 0.55);\ndiffuseColor.rgb = mix(diffuseColor.rgb, pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.18)) * 0.78, gWetC);')
+      .replace('#include <roughnessmap_fragment>', (hd ? 'float roughnessFactor = hdR;' : 'float roughnessFactor = tRough;') + '\n// Wet ground: spots, then patches, then wet all over: darker, richer and a little glossier.\n// (No single drops on a steep face, where they stretched into dashes.)\nfloat gWetC = wetCover(vWPos.xz, uWet, length(vViewPosition) + 60.0 * smoothstep(0.08, 0.3, 1.0 - normalize(vWNrm).y));\nroughnessFactor = mix(roughnessFactor, 0.42, gWetC * 0.55);\ndiffuseColor.rgb = mix(diffuseColor.rgb, pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.18)) * 0.78, gWetC);')
       .replace('#include <normal_fragment_maps>', hd
         ? `#include <normal_fragment_maps>
           normal = normalize((viewMatrix * vec4(hdN, 0.0)).xyz);
@@ -389,18 +448,21 @@ export function createTerrainMaterial() {
             float far = smoothstep(120.0, 450.0, dv) * (1.0 - smoothstep(2500.0, 4000.0, dv));
             float steep = max(tRockW, tSnowW * 0.7);
             if (far * steep > 0.01) {
-              float r1 = 1.0 - abs(g_n(vWPos.xz * 0.045 + vWPos.y * 0.03) * 2.0 - 1.0);
-              float r2 = 1.0 - abs(g_n(vWPos.xz * 0.13 - vWPos.y * 0.05) * 2.0 - 1.0);
-              normal = bumpNormal(normal, (r1 * r1 * 0.7 + r2 * 0.3) * far * steep, 9.0);
+              vec3 r1 = g_rd(vWPos.xz * 0.045 + vWPos.y * 0.03), r2 = g_rd(vWPos.xz * 0.13 - vWPos.y * 0.05);
+              vec2 d1 = 1.4 * r1.x * r1.yz, d2 = 0.3 * r2.yz;
+              normal = reliefNormal(normal, vec3(d1.x * 0.045 + d2.x * 0.13, (d1.x + d1.y) * 0.03 - (d2.x + d2.y) * 0.05, d1.y * 0.045 + d2.y * 0.13) * far * steep * 9.0);
             }
             // Gullies and spurs down every steep face, lit by the sun at any distance.
-            if (tFlute > 0.0) normal = bumpNormal(normal, tFlute * (1.0 - smoothstep(2500.0, 4000.0, dv)), 7.0);
+            if (tFlute > 0.0) normal = reliefNormal(normal, tFluteG * (1.0 - smoothstep(2500.0, 4000.0, dv)) * 7.0);
           }`
         : `#include <normal_fragment_maps>
           {
             // Fine bump up close; the gullies and spurs down steep faces at any distance.
             float dv = length(vViewPosition);
-            normal = bumpNormal(normal, tBump * (1.0 - smoothstep(40.0, 140.0, dv)) + tFlute * 3.0 * (1.0 - smoothstep(2500.0, 4000.0, dv)), 4.0);
+            normal = bumpNormal(normal, tBump * (1.0 - smoothstep(40.0, 140.0, dv)), 4.0);
+            float fw = tFineW * (1.0 - smoothstep(40.0, 140.0, dv));
+            if (fw > 0.002) normal = reliefNormal(normal, tpFineG(vWPos) * fw * 4.0);
+            if (tFlute > 0.0) normal = reliefNormal(normal, tFluteG * (1.0 - smoothstep(2500.0, 4000.0, dv)) * 12.0);
           }`);
   };
   return mat;

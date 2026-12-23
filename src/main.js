@@ -113,7 +113,10 @@ const qualityFor = (name) => {
 const AUTO_DAY = 864e5;
 const autoQualityKept = !!settings.autoQuality && Date.now() - (settings.autoQualityAt || 0) < AUTO_DAY * 2 ** Math.max(0, (settings.autoQualityDrops || 1) - 1);
 function forgetAutoQuality() { delete settings.autoQuality; delete settings.autoQualityAt; delete settings.autoQualityDrops; }
-let qualityName = settings.quality || (autoQualityKept ? settings.autoQuality : null) || (isTouch ? 'low' : CONFIG.defaultQuality);
+// On a computer the game steps itself down to Medium at most: Low turns the realistic look off at the
+// next visit (flat land, plain rocks), which only you choose, in Settings.
+const autoFloor = (name) => (!isTouch && name === 'low' ? 'medium' : name);
+let qualityName = settings.quality || (autoQualityKept ? autoFloor(settings.autoQuality) : null) || (isTouch ? 'low' : CONFIG.defaultQuality);
 // The realistic look is desktop only (and not on Low): phones keep the classic look and never
 // download its textures. It is chosen at load, so a change applies on the next reload.
 const wantHD = !isTouch && qualityName !== 'low' && settings.look !== 'classic';
@@ -345,7 +348,7 @@ async function buildWorld(progress) {
   const PAD = { building: 32, town: 30, sculpture: 12, pool: 26, geothermal: 24, cave: 16, bridge: 18, waterfall: 34, geyser: 18, wreck: 18, stadium: 80 };
   let landPads = []; // level ground under landmarks, stations and car parks (kept clear by raiseLand)
   landmarks = new Landmarks(scene, { quality: qualityName, defer: true, beforeBake: (root, lm) => naturalize(root, lm.kind), beforeBuild: (list) => {
-    const pads = list.filter((l) => PAD[l.kind] && l.id !== 'seydisfjordur').map((l) => ({ lm: l.id, x: l.x, z: l.z, r: l.id === 'hallgrimskirkja' ? 58 : PAD[l.kind], cap: l.id === 'hallgrimskirkja' || l.id === 'laugavegur' ? 2.5 : null }));
+    const pads = list.filter((l) => PAD[l.kind] && l.id !== 'seydisfjordur').map((l) => ({ lm: l.id, x: l.x, z: l.z, r: l.id === 'hallgrimskirkja' ? 58 : PAD[l.kind], cap: l.id === 'hallgrimskirkja' || l.id === 'laugavegur' ? 2.5 : ['kvernufoss', 'oxararfoss', 'seljalandsfoss', 'gullfoss'].includes(l.id) ? 3 : null })); // (these falls stood on level ground 8 to 14 m over the road, out of sight behind its edge)
     // Fuel stations beside the Ring Road get level forecourts too.
     stationSites = siteStations(list);
     // Car parks at the end of the turn-offs to sights (geo.js ACCESS) stand on level ground too.
@@ -355,7 +358,7 @@ async function buildWorld(progress) {
   } });
   await landmarks.buildAll(() => new Promise((r) => setTimeout(r, 0)).then(held));
   // High ground behind every waterfall cliff, so each is the edge of the land (terrain.js raiseLand).
-  raiseLand(landmarks.plateaus, world.mesh, landPads);
+  raiseLand(landmarks.plateaus, world.mesh, landPads, landmarks.list);
   landmarks.onEvent = (type, lm) => {
     const pp = activePos(), d = Math.hypot(pp.x - lm.x, pp.z - lm.z);
     if (d > 160 || !started) return;
@@ -3624,7 +3627,7 @@ function frame(now) {
     const fps = fpsFrames / fpsAcc;
     window.__fps = fps;
     // Shedding detail was not enough: step the quality down once.
-    if (started && calm && fps < (isTouch ? 24 : 40) && governor.exhausted && !autoDowngraded && !settings.quality && qualityName !== 'low') {
+    if (started && calm && fps < (isTouch ? 24 : 40) && governor.exhausted && !autoDowngraded && !settings.quality && qualityName !== autoFloor('low')) {
       autoDowngraded = true;
       holdFrame(() => setQuality(qualityName === 'high' ? 'medium' : 'low', false));
       settings.autoQuality = qualityName; settings.autoQualityAt = Date.now(); settings.autoQualityDrops = (settings.autoQualityDrops || 0) + 1; store.save();

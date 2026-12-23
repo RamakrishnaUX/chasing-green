@@ -1712,11 +1712,14 @@ export function flattenPads(pads, mesh) {
 // top of the face, so it is under the cliff's own top and never pokes out of the face; it stays
 // clear of roads and of other landmarks' level ground, and only ever raises the land.
 const PLATEAU_FADE = 80, PLATEAU_FADE_MAX = 230, PLATEAU_SIDE = 30;
-export function raiseLand(plateaus, mesh, keep = []) {
+// Nor does it rise over a neighbouring sight (others): those are built on the land as it was, so high
+// ground from the next cliff along buried them (Sólheimajökull's ice under Skógafoss's upland).
+export function raiseLand(plateaus, mesh, keep = [], others = []) {
   if (!plateaus?.length) return;
   const H = grid.heights, nx = grid.nx, nz = grid.nz, cell = Math.max(grid.dx, grid.dz);
   let touched = false;
   for (const pl of plateaus) {
+    const own = others.find((l) => l.id === pl.lm), near = others.filter((l) => l.id !== pl.lm);
     const P = pl.pts, reach = pl.back + 25 + PLATEAU_FADE_MAX + 10;
     // How squarely each stretch of cliff faces its nearest road: the land rises behind a cliff you
     // look at from the road (Skógafoss, the head of a gorge), not beside the walls of a gorge that
@@ -1755,6 +1758,13 @@ export function raiseLand(plateaus, mesh, keep = []) {
       const fade = clamp((target - H[k]) * 4.5, PLATEAU_FADE, PLATEAU_FADE_MAX);
       const w = (1 - smoothstep(pl.back + 25, pl.back + 25 + fade, behind)) * (1 - smoothstep(0, PLATEAU_SIDE + fade * 0.3, past));
       if (w <= 0.001 || keep.some((pd) => pd.lm !== pl.lm && Math.hypot(x - pd.x, z - pd.z) < (pd.core ?? pd.r))) continue;
+      // Eased down round every other sight, unless this spot is well inside this cliff's own.
+      let clearOf = 1;
+      const dOwn = own ? Math.hypot(x - own.x, z - own.z) : Infinity;
+      for (const l of near) {
+        const d = Math.hypot(x - l.x, z - l.z), R = Math.min(l.reach || 34, 60);
+        if (d < R + 50) clearOf = Math.min(clearOf, Math.max(smoothstep(R, R + 50, d), smoothstep(-10, 25, d - dOwn)));
+      }
       // Up from a road no steeper than about 1 in 2.2 (it rose as a wall beside the road where a
       // gorge's walls run down to it), and not at all within 9 m of its middle.
       const rd = roadDistAt(x, z), cap = rd < 9 ? 0 : (rd - 9) * 0.45;
@@ -1764,7 +1774,7 @@ export function raiseLand(plateaus, mesh, keep = []) {
       const footRd = q('rd');
       if (rd < footRd + 4) continue;
       const side = smoothstep(footRd + 4, footRd + 30, rd);
-      H[k] = Math.min(lerp(H[k], target, w * side * q('facing')), H[k] + cap);
+      H[k] = Math.min(lerp(H[k], target, w * side * clearOf * q('facing')), H[k] + cap);
       touched = true;
     }
   }

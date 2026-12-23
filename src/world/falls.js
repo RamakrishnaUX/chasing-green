@@ -454,9 +454,13 @@ export function cliffGeometry(path, { below = 4, back = 16, bands = 2.2, columns
   // Cumulative distance along the path, for noise coordinates.
   const s = [0];
   for (let i = 1; i < NU; i++) s.push(s[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z));
+  // A cliff built in parts (walkBehindCliff) carries on where the part before it stopped, so the rock
+  // lines up across the join. (Each part started afresh, leaving a dark crack from lip to foot.)
+  const s0 = path[0].along ?? 0;
+  for (let i = 0; i < NU; i++) s[i] += s0;
   for (let i = 0; i < NU; i++) {
     const p = path[i];
-    const a = path[Math.max(0, i - 1)], b = path[Math.min(NU - 1, i + 1)];
+    const a = i > 0 ? path[i - 1] : p.prev || p, b = i < NU - 1 ? path[i + 1] : p.next || p;
     let tx = b.x - a.x, tz = b.z - a.z; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
     // Outward normal: the path runs left to right as seen from the pool, so out is (tz, -tx) rotated.
     const ox = -tz, oz = tx;
@@ -474,9 +478,12 @@ export function cliffGeometry(path, { below = 4, back = 16, bands = 2.2, columns
         // Lava flows: each band a near-vertical riser with a ledge on top that sticks out a little
         // and a shadowed notch under it. Bands wander up and down across the face.
         const bw = n(u * 0.03, 2.1) * 1.4 + n(u * 0.11, 5.3) * 0.4;
-        const bt = (y + bw) / bands, bi = Math.floor(bt), bf = bt - bi;
+        // No two flows are the same thickness, and each comes and goes along the cliff: standing out as
+        // a ledge here, worn away or buried there. (Even bands all the way along read as stripes.)
+        const bt = (y + bw) / bands + n(y * 0.31 / bands, 7.7) * 0.42, bi = Math.floor(bt), bf = bt - bi;
+        const pres = THREE.MathUtils.smoothstep(n(u * 0.055 + bi * 3.7, bi * 1.9 + 4.1), -0.35, 0.3);
         const thick = 0.55 + 0.45 * (n(bi * 1.7, 3.3) * 0.5 + 0.5);
-        const ledge = Math.pow(bf, 6) * 0.9 * thick - (bf < 0.12 ? (0.12 - bf) * 3.2 : 0);
+        const ledge = (Math.pow(bf, 6) * 0.9 * thick - (bf < 0.12 ? (0.12 - bf) * 3.2 : 0)) * (0.25 + 0.95 * pres);
         let r = ledge * relief;
         // Columns: vertical ribs, faceted, in the thicker flows.
         if (columns > 0) {
@@ -484,7 +491,10 @@ export function cliffGeometry(path, { below = 4, back = 16, bands = 2.2, columns
           const cf = cx - Math.floor(cx);
           r += (Math.abs(cf - 0.5) * -0.8 + 0.2) * relief * thick;
         }
-        r += n(u * 0.18, y * 0.18) * 0.7 * relief + n(u * 0.6, y * 0.5) * 0.25 * relief;
+        // Buttresses and clefts from top to bottom, then broken rock: taller than wide, as basalt breaks.
+        const cleft = Math.abs(n(u * 0.085, y * 0.012 + 11));
+        r += (n(u * 0.05, 21) * 1.1 - Math.pow(1 - Math.min(1, cleft * 3.2), 2) * 1.3) * relief * (1 - 0.7 * (p.spray || 0));
+        r += n(u * 0.24, y * 0.09) * 0.55 * relief + n(u * 0.75, y * 0.33) * 0.3 * relief;
         // Calm and smooth where the water pours: polished, dark, wet.
         r *= 1 - wet * 0.65;
         out = r + (1 - t) * (1 - t) * 0.6;
@@ -495,7 +505,7 @@ export function cliffGeometry(path, { below = 4, back = 16, bands = 2.2, columns
         // Masks: wet dark rock beside and behind the water; moss on ledges in the spray, and on
         // damp lower faces; none on the bare risers.
         const spray = clamp(wet * 1.4 + (p.spray || 0), 0, 1);
-        const ledgeTop = bf > 0.86 ? 1 : 0;
+        const ledgeTop = bf > 0.86 ? pres : 0;
         c[0] = clamp(wet * 0.9 + spray * 0.25 * (1 - t), 0, 1);
         c[1] = clamp((moss * (0.35 + 0.65 * (n(u * 0.2, y * 0.15) * 0.5 + 0.5)) * (ledgeTop * ledgeMoss + (1 - ledgeMoss) * 0.6) + spray * 0.5 * (1 - wet)) * (1 - wet * 0.8), 0, 1);
         if (colour) c = colour(u, y, bi, bf, c) || c;
@@ -509,8 +519,10 @@ export function cliffGeometry(path, { below = 4, back = 16, bands = 2.2, columns
       } else {
         // Down the back to the land.
         const t = (v - 0.8) / 0.2;
-        y = top + (base - top) * (t * t * (3 - 2 * t));
-        out = -0.8 + over - lean - plateauBack - (top - base) * backSlope * t - 1;
+        // Spurs and hollows down it, so it is a hillside and not a smooth dome.
+        const hill = Math.sin(Math.PI * t) * Math.min(1, (top - base) / 14);
+        y = top + (base - top) * (t * t * (3 - 2 * t)) + n(u * 0.11 + 40, t * 2.6) * 1.9 * hill;
+        out = -0.8 + over - lean - plateauBack - (top - base) * backSlope * t - 1 + (n(u * 0.07 + 80, t * 1.4) * 3.4 + n(u * 0.23, t * 4 + 30) * 1.2) * hill;
         c = [0, moss * 0.2, 0];
       }
       pos.push(p.x + ox * out, y, p.z + oz * out);
@@ -605,11 +617,13 @@ export function paintedRock(paint, band = 4) {
       .replace('#include <common>', '#include <common>\nuniform vec3 uPaint; uniform float uBand;')
       .replace(/(\* cloudShade\(vWPos\);)/, `$1
         {
-          float by = vWPos.y + (g_n(vWPos.xz * 0.035) - 0.5) * 3.0 + (g_n(vWPos.xz * 0.2) - 0.5) * 0.35;
+          float by = vWPos.y + (g_n(vWPos.xz * 0.035) - 0.5) * 3.0 + (g_n(vWPos.xz * 0.2) - 0.5) * 0.7 + (g_n(vWPos.xz * 0.9 + vWPos.y * 0.7) - 0.5) * 0.25;
           float bf = fract(by / uBand), layer = floor(by / uBand);
           float keep = step(0.25, fract(sin(layer * 12.9898) * 43758.5453));
-          float thick = 0.06 + 0.06 * fract(sin(layer * 78.233) * 9631.7);
-          float pw = vColor.b * keep * smoothstep(0.0, 0.015, bf) * smoothstep(thick, thick * 0.6, bf);
+          float thick = (0.12 + 0.2 * fract(sin(layer * 78.233) * 9631.7)) * (0.55 + 0.9 * g_n(vWPos.xz * 0.11 + layer * 3.7));
+          // Weathered: stronger here, washed out or under scree there, with soft edges; under the snow.
+          float worn = smoothstep(0.25, 0.7, g_n(vec2(vWPos.x + vWPos.z, vWPos.y * 0.6) * 0.16 + layer)) * (0.6 + 0.4 * tNF);
+          float pw = vColor.b * keep * worn * smoothstep(0.0, 0.05, bf) * smoothstep(thick, thick * 0.45, bf) * (1.0 - tSnowW * 0.9) * 0.75;
           diffuseColor.rgb = mix(diffuseColor.rgb, uPaint * (0.7 + 0.6 * tNF) * cloudShade(vWPos), pw);
         }`);
   };
