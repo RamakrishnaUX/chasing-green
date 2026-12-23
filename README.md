@@ -31,6 +31,7 @@ Push the repo to GitHub and import it in Vercel. Vercel detects Vite on its own,
 | Change view (chase, hood, cockpit) | C | Steering-wheel button, top right |
 | Step out and get back in | E | Out (shows once the car has stopped) / In |
 | Look up (quick toggle) | L | Look button (glows green when the aurora is out) |
+| Go where the radio says (see The aurora chase) | G | Go on the message, or on the aurora radio |
 | Capture a postcard | Click the shutter while looking up, or press P | Tap the shutter while looking up (postcards also save on their own when the aurora is out, again at each new place) |
 | Sit down (on foot) | X | Sit button |
 | Look around | Drag with the mouse | Drag with a finger |
@@ -95,9 +96,20 @@ On a computer the driving display follows the game's look, with no boxes behind 
 
 Reaching a place shows a small sign at the top left, in place of the place name (it fades in, no zoom). It comes up at the same moment the place counts, never before, and stays at least seven seconds if you drive on: "New place found" (or "Back again"), the name on a green road sign (lit at the top and falling off toward the foot, a soft diagonal sheen, fine reflective grain and a silver border) with the kind of place and how many you have found along its foot, one line about it, how many places you have found and what kind of place it is. More opens the legend and a fact; the panel tucks itself away after a while of driving.
 
-When the lights first come out, nothing covers the sky. The view behind the car (or behind you on foot) lifts by itself and widens a little so the sky fills most of the screen, with the car and the road still in view, holds, and settles back (`liftToSky` in `src/main.js`; it never turns you, and stays still with reduced motion on). A small label takes the place name's corner: "Aurora", the time, the Kp and where the lights are (High ahead, To your left, Behind you, Overhead), with Look up (L) under it. It stays about nine seconds and goes the moment you look up. After it, the screen edge glows, breathing slowly, while the aurora is out, and a prompt says plainly what to do: "The aurora is out. Press L to look up" ("Tap Look" on a phone).
+When the lights first come out, nothing covers the sky. The view behind the car (or behind you on foot) lifts by itself and widens a little so the sky fills most of the screen, with the car and the road still in view, holds, and settles back (`liftToSky` in `src/main.js`; it never turns you, and stays still with reduced motion on). Stopped, with no road to watch, it tilts about twice as far, right up into the lights. It waits a few seconds for the lights to brighten first, so it never lifts to an empty sky. A small label takes the place name's corner: "Aurora", the time, the Kp and where the lights are (High ahead, To your left, Behind you, Overhead), with Look up (L) under it. It stays about nine seconds and goes the moment you look up. After it, the screen edge glows, breathing slowly, while the aurora is out, and a prompt says plainly what to do: "The aurora is out. Press L to look up" ("Tap Look" on a phone).
 
-Badges (`src/ui/badges.js`) come from what the notebook already keeps and a few feats: first aurora, five and all thirteen waterfalls, hot springs, geology, ten, thirty and all places, a corona, a red aurora, five sightings, flying the helicopter, a parachute jump, walking, floating the car and a daily challenge. A new badge drops in at the top of the screen as one small smoked-glass card: the medal flips over once and catches the light over a soft green bloom, beside "Badge earned", the badge's name and one line on how you earned it. It stays about five seconds. The notebook has a Badges tab with every medal, earned ones first, and progress on the rest.
+Badges (`src/ui/badges.js`) come from what the notebook already keeps and a few feats: first aurora, five and all thirteen waterfalls, hot springs, geology, ten, thirty and all places, a corona, a red aurora, five sightings, flying the helicopter, a parachute jump, walking, floating the car, catching the lights at a place the radio sent you to and a daily challenge. A new badge drops in at the top of the screen as one small smoked-glass card: the medal flips over once and catches the light over a soft green bloom, beside "Badge earned", the badge's name and one line on how you earned it. It stays about five seconds. The notebook has a Badges tab with every medal, earned ones first, and progress on the rest.
+
+## The aurora chase
+
+Once you have logged your first aurora, the radio looks ahead over the island for a place where the clouds will part while the lights are out, far enough to be a drive and near enough to reach in time. When it finds one it says so once: "Radio: the clouds should part over Goðafoss around 21:35. 3.6 km, about 3 min away." Go (G) sets a route. Going is up to you: there is no timer, and a lead you ignore just closes.
+
+- **Where it shows.** The message, a row on the aurora radio (K) with the hour, the distance and Go, and a pulsing green pin on the map. All three go when the gap closes. If you were on your way, it says so and clears the route.
+- **It is real.** `findLead` in `src/aurora/chase.js` reads the same clouds, activity, darkness, moon and city glow that draw the sky, up to nine minutes ahead (`forecast.visAt`), for every landmark 700 m to 7 km away. The drive is timed by road at 80 km/h with some to spare. It stays quiet if the lights will show where you already are. Over simulated nights it finds about three leads every two nights.
+- **Getting there in time pays.** Real shows can last half a minute, so within 600 m of the place, once its hour comes, the lights are held for 90 s at Kp 5 or more and the clouds stay open. Sitting down to wait works, as it goes by the game's clock. Logging the lights there earns the Aurora Chaser badge.
+- **When it stays quiet.** Before your first aurora (the first night has a show of its own), under the midnight sun, while you follow another route, and during a challenge round, a skydive or refuelling. At least two and a half minutes pass between leads.
+
+The numbers are in `CONFIG.chase`. In a room everyone has the same sky, but each player gets their own leads.
 
 ## Postcards
 
@@ -647,6 +659,7 @@ src/
     rain.js          rain: GPU streaks by drop size and speed, splashes, the car's shelter and the drops striking it
   aurora/
     forecast.js      Kp curve, clouds, city light, visibility rules, aurora type
+    chase.js         the aurora chase: finds a clearing you can reach, and holds the show for you
     aurora.js        raymarched curtain shader on a sky dome
   vehicle/
     jeep.js          jeep model and driving physics

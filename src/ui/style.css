@@ -427,6 +427,11 @@ dialog.sheet::backdrop { background: rgba(4, 8, 12, 0.42); -webkit-backdrop-filt
 .map-pin.is-got .label { color: var(--green-hi); }
 .map-pin.is-lm { z-index: 2; }
 .map-pin.is-fuel .dot { inset: 3px; border-radius: 3px; background: #ffb547; }
+.map-pin.is-chase { z-index: 3; }
+.map-pin.is-chase .dot { inset: 2px; background: var(--green-hi); animation: chase-pin 2.4s ease-out infinite; }
+.map-pin.is-chase .label { color: var(--green-hi); }
+@keyframes chase-pin { from { box-shadow: 0 0 0 0 rgba(102, 223, 176, 0.6); } 70%, to { box-shadow: 0 0 0 14px rgba(102, 223, 176, 0); } }
+@media (prefers-reduced-motion: reduce) { .map-pin.is-chase .dot { animation: none; box-shadow: 0 0 0 4px rgba(102, 223, 176, 0.35); } }
 .map-pin.is-fuel .label { font-weight: 500; font-size: 11px; color: #ffd08a; }
 /* You: a blue arrow with a white rim, a pulsing halo and a "You" tag, unlike any landmark dot. */
 .map-me { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 4; pointer-events: none; }
@@ -3032,3 +3037,15 @@ body.has-touch #together .tg { max-width: none; }
 /* Journey's four numbers sit on one line even when a label takes two. */
 body.has-touch #sheet .jr-grid > div { display: flex; flex-direction: column; justify-content: space-between; }
 @media (max-height: 520px) { body.has-touch #sheet :is(.srow, .sound-row) { min-height: 52px; padding-top: 6px; padding-bottom: 6px; } }
+
+/* The aurora chase: the radio's row for the clearing it has found, and the key on the message. */
+.radio-lead { display: flex; align-items: center; gap: 10px; margin: 0 0 0.6rem; padding: 0.55rem 0 0.6rem; border-block: 1px solid rgba(255, 255, 255, 0.12); }
+.radio-lead[hidden] { display: none; }
+.radio-lead p { flex: 1; min-width: 0; margin: 0; line-height: 1.35; }
+.radio-lead b { display: block; font-size: 0.88rem; font-weight: 600; }
+.radio-lead span { font-size: 0.78rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
+.radio-lead .btn[hidden] { display: none; }
+:is(.toast, .radio-lead) .btn kbd { margin-right: 7px; padding: 1px 5px; border: 0; border-radius: 4px; background: rgba(0, 0, 0, 0.14); color: inherit; font: 700 11px var(--sans); }
+body.has-touch .radio-lead .btn { min-height: 44px; min-width: 56px; }
+/* A phone on its side has room for the clearing or the graph, not both. */
+@media (max-height: 520px) { body.has-touch .radio-lead:not([hidden]) { margin-bottom: 0.5rem; padding-block: 0.4rem; } body.has-touch .radio-lead:not([hidden]) ~ #radio-graph { display: none; } body.has-touch .radio-status:has(+ .radio-lead:not([hidden])) { min-height: 0; } }

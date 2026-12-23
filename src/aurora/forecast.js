@@ -149,8 +149,36 @@ export class Forecast {
     if (!arr.length || gameHours - arr[arr.length - 1].h > 0.08) arr.push({ h: gameHours, kp });
   }
 
+  // What stands between you and the lights, each 0..1: how strong they are, how dark it is, the
+  // clouds, the city's glow and the moon.
+  gates(kp, cloud, dark, cityOverhead, M) {
+    const A = CONFIG.aurora;
+    // A bright moon up in the sky washes out a faint display, as city light does; a strong one
+    // still shines through.
+    const moonBright = Math.pow(M.illum, 1.6) * smoothstep(-2, 10, M.el);
+    return {
+      strength: kp < A.minKp ? 0 : 0.2 + 0.8 * smoothstep(A.minKp, A.fullKp, kp),
+      darkGate: smoothstep(A.minDarkness - 0.15, A.minDarkness + 0.15, dark),
+      cloudGate: 1 - smoothstep(A.maxCloud - 0.1, A.maxCloud + 0.04, cloud),
+      cityGate: 1 - cityOverhead * A.cityGlowPenalty,
+      moonGate: 1 - moonBright * 0.55 * (1 - smoothstep(4.5, 7, kp)),
+      moonBright,
+    };
+  }
+
+  // How well the lights will show over a spot at a time to come, by the same rules as evaluate().
+  // sky: { kp, dark, diffuse, M } for that moment (skyAt), worked out once for the whole island.
+  skyAt(gameHours, clock) {
+    const h = ((gameHours % 24) + 24) % 24;
+    return { kp: this.kpAt(gameHours), dark: clock.darkness(h), diffuse: this.phaseAt(gameHours).diffuse, M: clock.moonPath(h) };
+  }
+  visAt(x, z, realT, sky, cityOverhead) {
+    const g = this.gates(sky.kp, this.cloudAt(x, z, realT), sky.dark, cityOverhead, sky.M);
+    return g.strength * (1 - 0.35 * sky.diffuse) * g.darkGate * g.cloudGate * g.cityGate * g.moonGate;
+  }
+
   // The full evaluation for this frame.
-  evaluate({ x, z, clock, dt, guaranteeActive }) {
+  evaluate({ x, z, clock, dt, guaranteeActive, chase }) {
     const A = CONFIG.aurora;
     let kp = this.kpAt(clock.gameHours);
     let cloud = this.cloudAt(x, z, clock.realSeconds);
@@ -166,17 +194,16 @@ export class Forecast {
       kp = Math.max(kp, lerp(kp, A.guarantee.kpFloor, guaranteeActive));
       cloud = lerp(cloud, Math.min(cloud, 0.18), guaranteeActive);
     }
+    // You followed the radio's lead and got there in time (chase.js): the show stays a while.
+    if (chase?.level > 0) {
+      kp = lerp(kp, Math.max(kp, chase.kp), chase.level);
+      cloud = lerp(cloud, Math.min(cloud, 0.18), chase.level);
+    }
     this.recordHistory(clock.gameHours, kp);
 
-    const strength = kp < A.minKp ? 0 : 0.2 + 0.8 * smoothstep(A.minKp, A.fullKp, kp);
-    const darkGate = smoothstep(A.minDarkness - 0.15, A.minDarkness + 0.15, dark);
-    const cloudGate = 1 - smoothstep(A.maxCloud - 0.1, A.maxCloud + 0.04, cloud);
-    const cityGate = 1 - city.overhead * A.cityGlowPenalty;
-    // A bright moon up in the sky washes out a faint display, as city light does; a strong one
-    // still shines through.
+    // The moon washes out a faint display (gates, below).
     const M = clock.moonPath ? clock.moonPath() : { illum: 0, el: -90, phase: 0 };
-    const moonBright = Math.pow(M.illum, 1.6) * smoothstep(-2, 10, M.el);
-    const moonGate = 1 - moonBright * 0.55 * (1 - smoothstep(4.5, 7, kp));
+    const { strength, darkGate, cloudGate, cityGate, moonGate, moonBright } = this.gates(kp, cloud, dark, city.overhead, M);
     const summer = clock.midnightSun;
     const ph = this.phaseAt(clock.gameHours);
     if (this.debugPhase) Object.assign(ph, this.debugPhase); // console: forecast.debugPhase = { phase: 'breakup', breakup: 1 }

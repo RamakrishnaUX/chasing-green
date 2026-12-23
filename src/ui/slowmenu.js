@@ -25,7 +25,7 @@ const CATS = [
 ];
 const KEYS = [
   ['W A S D', 'Drive'], ['Space', 'Nitro'], ['C', 'Camera'], ['V', 'Vehicle'], ['M', 'Map'], ['E', 'Step out or in'],
-  ['J', 'Jump, open the chute'], ['F', 'Refuel'], ['L', 'Look up'], ['K', 'Aurora radio'], ['R', 'Record a clip'], ['U', 'Mute'],
+  ['J', 'Jump, open the chute'], ['F', 'Refuel'], ['L', 'Look up'], ['K', 'Aurora radio'], ['G', 'Go where the radio says'], ['R', 'Record a clip'], ['U', 'Mute'],
   ['O', 'Photo mode'], ['P', 'Postcard of the sky'], ['N', 'Notebook'], ['H', 'Learn'], ['Esc', 'Close'],
 ];
 const short = (t) => t.replace(/^(\d)x$/, '$1×').replace(/ \(like the car\)$/, '');

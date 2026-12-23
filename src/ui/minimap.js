@@ -88,6 +88,7 @@ export class MapUI {
     this.describe = describe;
     this.route = null; // [{x, z}] while driving to a place
     this.dest = null;
+    this.lead = null; // { x, z, name, when } while the radio has a clearing to offer (chase.js)
     this.mini = $('minimap-canvas');
     this.ctx = this.mini.getContext('2d');
     this.big = $('map-canvas');
@@ -262,14 +263,14 @@ export class MapUI {
     // other places, then towns, then fuel stations; never two labels on top of each other.
     const FAMOUS = ['gullfoss', 'strokkur', 'thingvellir', 'jokulsarlon', 'kirkjufell', 'skogafoss', 'seljalandsfoss', 'reynisfjara', 'dettifoss', 'myvatn', 'bluelagoon', 'studlagil', 'landmannalaugar', 'dynjandi', 'godafoss'];
     const CITIES = ['Reykjavík', 'Akureyri', 'Reykjavik'];
-    const add = (x, z, label, cls, face, pri = 2) => {
+    const add = (x, z, label, cls, face, pri = 2, text = label) => {
       const btn = document.createElement('button');
       btn.className = `map-pin ${cls}`;
-      btn.innerHTML = `<span class="dot"></span><span class="label">${label}</span>`;
+      btn.innerHTML = `<span class="dot"></span><span class="label">${text}</span>`;
       btn.setAttribute('aria-label', `Choose ${label}`);
       btn.addEventListener('click', (e) => { e.stopPropagation(); if (this.suppressClick) return; this.pick(x, z, label, face); });
       this.layer.appendChild(btn);
-      this.pins.push({ el: btn, x, z, pri, w: label.length * 6.6 + 18 });
+      this.pins.push({ el: btn, x, z, pri, w: text.length * 6.6 + 18 });
     };
     // Towns first, so landmark pins sit on top; skip towns that would crowd a landmark.
     for (const p of PLACES) {
@@ -278,6 +279,8 @@ export class MapUI {
     }
     for (const st of this.stations) add(st.x, st.z, `${st.name} fuel`, 'is-fuel', false, 4);
     for (const lm of this.landmarks.list) add(lm.x, lm.z, lm.name, store.data.stamps[lm.id] ? 'is-lm is-got' : 'is-lm', true, FAMOUS.includes(lm.id) ? 1 : 2);
+    // The radio's clearing stands over the place's own pin, always named.
+    if (this.lead) add(this.lead.x, this.lead.z, this.lead.name, 'is-chase', true, 0, `${this.lead.name}, clear ${this.lead.when}`);
     // Most important first, so they win any overlap.
     this.pins.sort((a, b) => a.pri - b.pri);
     const me = document.createElement('div');
@@ -311,8 +314,8 @@ export class MapUI {
     // sights always, other places a little closer, towns closer still, fuel last), and a label that
     // would overlap one already placed waits until there is room. Labels fade in and out.
     const r = k / this.fitK, big = this.vw > 900 ? 0.6 : 0;
-    const NAME_AT = { 1: 0, 2: 1.9 - big, 3: 3 - big, 4: 4.5 - big };
-    const DOT_AT = { 1: 0, 2: 0, 3: 1.4, 4: 1.6 };
+    const NAME_AT = { 0: 0, 1: 0, 2: 1.9 - big, 3: 3 - big, 4: 4.5 - big };
+    const DOT_AT = { 0: 0, 1: 0, 2: 0, 3: 1.4, 4: 1.6 };
     const taken = [];
     const free = (a) => taken.every((b) => a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
     for (const p of this.pins) {

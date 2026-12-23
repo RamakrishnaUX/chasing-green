@@ -77,6 +77,22 @@ export const CONFIG = {
     guarantee: { startMinutes: 8, kpFloor: 4.3, clearRadius: 400, maxMinutes: 9 },
   },
 
+  // ---------- The aurora chase (src/aurora/chase.js) ----------
+  chase: {
+    ahead: 540, // real seconds ahead the radio looks for a clearing
+    step: 6, // real seconds between the moments it checks
+    minDistance: 700, maxDistance: 7000, // metres to the place, straight
+    pace: 22, // m/s a drive there is planned at (about 80 km/h), so the lead can be reached without rushing
+    spare: 15, // real seconds to spare before the lights show
+    minVis: 0.17, // how well the lights must show, all through
+    minPeak: 0.26, // and at their best
+    minLast: 36, // real seconds they must last once you are there
+    near: 600, // metres from the place that count as being there
+    hold: 90, // get there in time and the show stays at least this many real seconds
+    firstAfter: 45, // real seconds into a drive before the first lead
+    every: 150, // and between one lead and the next
+  },
+
   // ---------- Clouds ----------
   clouds: {
     scale: 0.00067, // spatial size of cloud systems (smaller = bigger systems)

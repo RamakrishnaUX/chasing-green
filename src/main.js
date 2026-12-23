@@ -23,6 +23,8 @@ import { Cover } from './ui/cover.js';
 import { startAuroraSky } from './ui/auroraSky.js';
 import { HD, loadHD, installAtmosphere, updateAtmosphere, detailScene, naturalize, demToGame, SunMap } from './world/hd.js';
 import { Nav, formatDistance } from './ui/nav.js';
+import { Chase, travelTime } from './aurora/chase.js';
+import { planRoute } from './world/route.js';
 import { siteStations, Stations } from './world/stations.js';
 import { FuelTank, TANKS } from './vehicle/fuel.js';
 import { Sheet } from './ui/sheet.js';
@@ -476,7 +478,7 @@ async function buildWorld(progress) {
   jeep.place(sp.x, sp.z, sp.heading);
   await stage('Drawing the map', 0.95, 180);
   nav = new Nav(scene, {
-    onArrive: (d) => { haptics.play('success'); hud.toast(`You have arrived at ${d.label}.`, { seconds: 4, priority: 2 }); track('nav_arrive', { destination: d.label }); },
+    onArrive: (d) => { haptics.play('success'); hud.toast(chaseArrival(d) || `You have arrived at ${d.label}.`, { seconds: 4, priority: 2 }); track('nav_arrive', { destination: d.label }); },
     onStop: (d, byUser) => { if (byUser) { hud.toast('Route cleared.', { seconds: 2, priority: 2 }); track('nav_stop', { destination: d.label }); } },
   });
   mapUI = new MapUI({ landmarks, stations: stations.list, onTravel: fastTravel, onDrive: driveTo, describe: (x, z) => describePlace(x, z).label });
@@ -727,6 +729,60 @@ function describePlace(x, z) {
 
 function activePos() { return mode === 'walk' ? walker.pos : mode === 'sky' ? diver.pos : ride === 'heli' ? heli.pos : jeep.pos; }
 function activeHeading() { return mode === 'walk' ? walker.heading : mode === 'sky' ? diver.heading : ride === 'heli' ? heli.heading : jeep.heading; }
+
+// ---------- The aurora chase ----------
+// The radio calls when it finds a gap in the clouds you can reach while the lights are out
+// (aurora/chase.js). It says so once; the map and the radio (K) keep it until it closes.
+const chase = new Chase({
+  forecast, clock,
+  places: () => landmarks.list,
+  road: (from, p) => (ride === 'heli' ? Math.hypot(p.x - from.x, p.z - from.z) : planRoute(from, p).length),
+  onOffer: (l) => {
+    haptics.play('select');
+    hud.toast(`Radio: the clouds should part over ${l.name} ${chaseWhen(l)}. ${formatDistance(l.metres)}, about ${Math.max(1, Math.round(travelTime(l.metres) / 60))} min away.`,
+      { seconds: 12, priority: 2, action: { label: 'Go', key: isTouch ? null : 'G', run: chaseGo } });
+  },
+  onLapse: (l) => {
+    if (!chaseIsDest(l)) return;
+    nav.stop();
+    hud.toast(`The gap over ${l.name} has closed. The radio will call when it finds another.`, { seconds: 5, priority: 2 });
+  },
+});
+const chaseIsDest = (l) => !!nav.dest && !!l && Math.hypot(nav.dest.x - l.x, nav.dest.z - l.z) < 5;
+const chaseWhen = (l) => (l.from <= clock.gameHours + 0.05 ? 'now' : `around ${clock.label(Math.round(l.from * 12) / 12 + 0.001)}`);
+function chaseGo() {
+  const l = chase.lead;
+  if (!l || chaseIsDest(l) || mode === 'sky') return;
+  haptics.play('medium');
+  driveTo(l.x, l.z, l.name);
+}
+function chaseArrival(d) {
+  const l = chase.lead;
+  if (!l || Math.hypot(d.x - l.x, d.z - l.z) > 5) return null;
+  return clock.gameHours < l.from ? `You made it to ${l.name}. The sky should open ${chaseWhen(l)}.` : `You made it to ${l.name} in time. Look up.`;
+}
+function chaseTick(dt, p) {
+  const free = started && store.auroras().length > 0 && !lastSky?.active && !nav.dest && !dialogOpen && !rounds?.live
+    && mode !== 'sky' && mode !== 'lookup' && !refuel.active && !document.body.classList.contains('photo-on');
+  chase.update(dt, p, free);
+}
+// The radio panel's row and the map's pin.
+let chaseShown = '';
+function chaseShow() {
+  const l = chase.lead, when = l && (chase.showing ? 'now' : chaseWhen(l));
+  mapUI.lead = l ? { x: l.x, z: l.z, name: l.name, when } : null;
+  const p = activePos(), text = l ? `${when === 'now' ? 'Now' : `A${when.slice(1)}`} · ${chase.isAt(p) ? 'you are there' : formatDistance(Math.hypot(l.x - p.x, l.z - p.z) * l.bend)}` : '';
+  const go = !!l && !chaseIsDest(l) && !chase.isAt(p), key = `${l?.name}|${text}|${go}`;
+  if (key === chaseShown) return;
+  chaseShown = key;
+  $('radio-lead').hidden = !l;
+  if (!l) return;
+  $('rl-name').textContent = `Clearing over ${l.name}`;
+  $('rl-when').textContent = text;
+  $('rl-go').hidden = !go;
+}
+$('rl-go').addEventListener('click', chaseGo);
+
 function lookingUp() {
   if (mode === 'fly') return flySky && look.pitch > 0.35;
   return mode === 'lookup' ? look.pitch > 0.35 : mode === 'walk' && (walkTilt || (sitting && look.pitch > 0.35));
@@ -933,12 +989,15 @@ function applyKick(dt) {
 // itself so the sky fills the screen, holds while the label is up, then settles back. It only
 // tilts: which way you face, and the steering, stay yours, and the car and road stay in view.
 const LIFT_UP = THREE.MathUtils.degToRad(19), LIFT_WIDE = 12; // how far it tilts, and how much wider it sees (degrees)
-let skyLift = 0;
+const LIFT_STILL = THREE.MathUtils.degToRad(40); // and stopped, with no road to watch: right up into the lights
+let skyLift = 0, liftBy = LIFT_UP;
 const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function liftToSky(dt, allowed) {
   const up = allowed && hud.mo.t > 0 && !crashCam && !openingCam && !lessMotion.matches;
   skyLift = clamp(skyLift + (up ? dt / 2.6 : -dt / 2.2), 0, 1);
-  if (skyLift > 0) camera.rotateX(LIFT_UP * skyLift * skyLift * (3 - 2 * skyLift));
+  const still = mode === 'walk' ? walker.speedSmooth < 0.2 : jeep.speed < 1.5;
+  liftBy = skyLift > 0 ? liftBy + ((still ? LIFT_STILL : LIFT_UP) - liftBy) * Math.min(1, dt * 1.6) : still ? LIFT_STILL : LIFT_UP;
+  if (skyLift > 0) camera.rotateX(liftBy * skyLift * skyLift * (3 - 2 * skyLift));
 }
 function updateCameraInner(dt) {
   // The opening sweep is drawn as an offset on top of the follow camera. Take last frame's off
@@ -1323,6 +1382,7 @@ function logSighting(a, { manual = false } = {}) {
   if (a.active) { countSighting(); track('aurora_sighting', { kp: s.kp, aurora_type: s.type, place: s.place, game_hour: Math.floor(s.hour) }); }
   else track('sky_photo', { place: s.place });
   if (a.active) checkChallenge(s);
+  if (a.active && chase.isAt(p)) badges.feat('chase');
 }
 
 function checkChallenge(s) {
@@ -2090,6 +2150,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'c') cycleView();
   else if (k === 'e') toggleWalk();
   else if (k === 'l') toggleLookUp();
+  else if (k === 'g' && !e.metaKey && !e.ctrlKey) chaseGo();
   else if (k === 'u') setMuted(!audio.muted);
   else if (k === 'm') mapUI?.open();
   else if (k === 'v') (smenu ? smenu.toggle('vehicle') : cycleVehicle());
@@ -3253,7 +3314,8 @@ function frame(now) {
     guaranteeToastShown = true;
     hud.toast('The radio crackles: activity is building and the sky is clearing. Find a dark spot and look up.', { seconds: 8, priority: 2 });
   }
-  const a = forecast.evaluate({ x: p.x, z: p.z, clock, dt, guaranteeActive: g });
+  chaseTick(paused ? 0 : dt, p);
+  const a = forecast.evaluate({ x: p.x, z: p.z, clock, dt, guaranteeActive: g, chase });
 
   lastSky = a;
   if (!(started && dialogOpen)) updateCamera(crashCam ? realDt : dt); // the view holds still while a menu is open
@@ -3457,7 +3519,7 @@ function frame(now) {
     syncJumpButton();
     const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
     const bearing = Math.atan2(fwd.x, -fwd.z);
-    if (Math.floor(clock.realSeconds * 2) !== lastWhere) { lastWhere = Math.floor(clock.realSeconds * 2); hud.whereText = describePlace(p.x, p.z).label; hud.nextWindowText = nextWindowLabel(); hud.nextText = nextPlaceText(p); }
+    if (Math.floor(clock.realSeconds * 2) !== lastWhere) { lastWhere = Math.floor(clock.realSeconds * 2); hud.whereText = describePlace(p.x, p.z).label; hud.nextWindowText = nextWindowLabel(); hud.nextText = nextPlaceText(p); chaseShow(); }
     $('nitro-bar').style.transform = `scaleX(${jeep.nitro.toFixed(3)})`;
     $('nitro-bar').parentElement.classList.toggle('is-on', jeep.boosting);
     $('t-gas').style.setProperty('--tank', jeep.nitro.toFixed(3));
@@ -3474,7 +3536,7 @@ function frame(now) {
     hud.update(dt, {
       kmh: mode === 'walk' && riding?.on ? Math.round(riding.speed * 3.6) : mode === 'sky' ? diver.kmh : ride === 'heli' ? heli.kmh : jeep.kmh, walking: mode === 'walk' && !riding?.on, altitude: mode === 'fly' ? heli.pos.y : mode === 'sky' ? diver.agl : null, where: hud.whereText || '', clockLabel: clock.label(), season: clock.season, monthName: clock.m.name, aurora: a,
       bearingDeg: THREE.MathUtils.radToDeg(bearing), windBearingDeg: THREE.MathUtils.radToDeg(Math.atan2(w.x, -w.z)), windStrength: w.strength,
-      lookingUp: up, lookingUpWrongWay: upAnyDir && !up, lookTimer, loggedThisWindow, busy: !started || paused || mode === 'sky' || dialogOpen,
+      auroraShown: auroraVisSmoothed, auroraWait: chase.isAt(p) && chase.level < 0.95, lookingUp: up, lookingUpWrongWay: upAnyDir && !up, lookTimer, loggedThisWindow, busy: !started || paused || mode === 'sky' || dialogOpen,
       now: clock.gameHours, nightStart: clock.nightIndex * 24 + 12 + 4, history: forecast.history.get(clock.nightIndex),
       predict: (h) => forecast.predictedAt(h, clock.gameHours), nextWindow: hud.nextWindowText,
       kick: mode === 'walk' ? (riding?.on ? 'On horseback' : 'On foot') : ride === 'heli' ? 'Helicopter' : jeep.spec.name, next: hud.nextText, gear: gearText(),
@@ -3852,7 +3914,7 @@ document.addEventListener('visibilitychange', () => {
 // Handy for tuning from the browser console.
 window.chasingGreen = {
   get together() { return together; }, rounds, get roundHold() { return roundHold; },
-  clock, forecast, CONFIG, store, linkFor, scene, renderer, camera, mirrors, driver, setVehicle, fastTravel, input, badges, hud, notebook, THREE, get jeep() { return jeep; },
+  chase, clock, forecast, CONFIG, store, linkFor, scene, renderer, camera, mirrors, driver, setVehicle, fastTravel, input, badges, hud, notebook, THREE, get jeep() { return jeep; },
   get obstacles() { return obstacles; }, get crashFx() { return crashFx; }, get damage() { return damage; }, refuel, condition, get scene() { return scene; }, Vec3: THREE.Vector3, get puddles() { return puddles; }, get mapUI() { return mapUI; }, get snow() { return snow; },
   nearestRoad: (x, z, r) => nearestRoad(x, z, r), coastAt, roadDistAt, shoreDistAt, groundAt, solidTopAt, get wildlife() { return wildlife; },
   roadPaths: () => roadPaths, fuel, putCar, get stations() { return stations; }, stageTimes, get riding() { return riding; }, get walker() { return walker; },

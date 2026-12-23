@@ -44,6 +44,7 @@ export const BADGES = [
   { id: 'out-the-door', name: 'Out the Door', icon: 'chute', need: 1, have: () => feat('jump'), what: 'Jump from the helicopter.', done: () => 'You jumped, and the parachute opened.' },
   { id: 'on-foot', name: 'Stretch Your Legs', icon: 'boot', need: 1, have: () => feat('walk'), what: 'Step out and walk.', done: () => 'Out of the car and on foot.' },
   { id: 'afloat', name: 'Afloat', icon: 'wave', need: 1, have: () => feat('boat'), what: 'Drive into the water and float.', done: () => 'Your car floats. Who knew.' },
+  { id: 'chaser', name: 'Aurora Chaser', icon: 'road', need: 1, have: () => feat('chase'), what: 'Follow a radio lead and log the lights there.', done: () => 'You drove to a gap in the clouds and caught the lights.' },
   { id: 'daily', name: 'Daily Driver', icon: 'flag', need: 1, have: () => Object.values(store.data.challenges).filter((c) => c.done).length, what: 'Finish a daily challenge.', done: () => 'A daily challenge, done.' },
 ];
 const last = (ids) => {

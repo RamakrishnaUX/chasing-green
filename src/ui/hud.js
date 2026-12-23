@@ -27,7 +27,7 @@ export class Hud {
     this.gauge = document.querySelector('.hx-gauge');
     this.buildTape();
     // The aurora moment: a small title in the corner when the lights first come out, once per display.
-    this.mo = { el: $('moment'), edge: $('mo-edge'), time: $('mo-time'), kp: $('mo-kp'), level: $('mo-level'), side: $('mo-side'), t: 0, cool: 0, was: false };
+    this.mo = { el: $('moment'), edge: $('mo-edge'), time: $('mo-time'), kp: $('mo-kp'), level: $('mo-level'), side: $('mo-side'), t: 0, cool: 0, was: false, wait: 0 };
     this.el.radioToggle.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); this.el.radioToggle.click(); } });
     this.el.radioToggle.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-learn]')) return;
@@ -78,6 +78,7 @@ export class Hud {
       b.className = 'btn btn-small';
       b.style.marginLeft = '10px';
       b.textContent = action.label;
+      if (action.key) { const k = document.createElement('kbd'); k.textContent = action.key; b.prepend(k); }
       b.onclick = action.run;
       t.appendChild(b);
       t.style.pointerEvents = 'auto';
@@ -110,7 +111,7 @@ export class Hud {
     e.kpLevel.textContent = kp < 3 ? 'Quiet' : kp < 5 ? 'Active' : 'Storm';
     e.kpLevel.dataset.level = kp < 3 ? 'quiet' : kp < 5 ? 'active' : 'storm';
     // When the lights are out, say so plainly at the top and make the Look button call for attention.
-    const callUp = !!s.aurora.active && !s.lookingUp;
+    const callUp = !!s.aurora.active && !s.lookingUp && !this.mo.wait;
     e.skyHint.hidden = !callUp;
     e.look?.classList.toggle('is-call', callUp);
     // The Look button shows only when there is something to look up at, or while you are looking up.
@@ -389,7 +390,11 @@ export class Hud {
     const rise = active && !m.was;
     m.was = active;
     const blocked = s.lookingUp || s.busy;
-    if (rise && m.cool <= 0 && !blocked) { m.t = 9; m.cool = 90; m.el.hidden = false; m.el.classList.remove('is-out'); void m.el.offsetWidth; }
+    // The first glow is too faint to look at: wait until the lights have come up (or the show at a
+    // place you chased them to has opened, auroraWait), but not for long.
+    if (rise && m.cool <= 0 && !blocked) m.wait = 0.001;
+    else if (m.wait) m.wait = active && !blocked ? m.wait + dt : 0;
+    if (m.wait && (m.wait > 12 || (!s.auroraWait && (s.auroraShown > 0.32 || m.wait > 5)))) { m.wait = 0; m.t = 9; m.cool = 90; m.el.hidden = false; m.el.classList.remove('is-out'); void m.el.offsetWidth; }
     if (m.t > 0) {
       m.t = blocked ? 0 : m.t - dt;
       if (m.t <= 0) { m.el.classList.add('is-out'); setTimeout(() => { if (this.mo.t <= 0) m.el.hidden = true; }, 600); }
@@ -402,7 +407,7 @@ export class Hud {
     }
     document.body.classList.toggle('moment-on', m.t > 0);
     // A soft green glow round the screen edge while the lights are out and you are not looking up.
-    m.edge.classList.toggle('is-on', active && m.t <= 0 && !s.lookingUp && !s.busy);
+    m.edge.classList.toggle('is-on', active && m.t <= 0 && !m.wait && !s.lookingUp && !s.busy);
   }
 
   statusLine(s) {
