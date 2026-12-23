@@ -443,7 +443,10 @@ export class AnimalRigs {
   }
   ready(sp) { return !!this.kinds[sp]; }
   // Fetch a species the first time it is wanted.
-  want(sp) {
+  // hold: the files are still arriving after Start and preload is readying the species in turn, at
+  // quiet moments, so coming near a herd does not decode one in the middle of a drive.
+  want(sp) { if (!this.hold) this.load(sp); }
+  load(sp) {
     if (this.kinds[sp] || this.loading[sp]) return;
     this.loading[sp] = loadGLTF(`${import.meta.env.BASE_URL}models/${sp}.glb`)
       .then((g) => {
@@ -465,15 +468,18 @@ export class AnimalRigs {
   // into view: each model fetched and its pictures decoded one at a time (several at once was a
   // spike of memory, and iPhone closes a page that spikes), shaders built, far herds baked, the
   // seals' and puffins' instances made. caps: { herd species: cap, seal, puffinStand, puffinFly }.
-  async preload(caps, onEach) {
+  // pause: awaited before each piece of work, when this runs during play.
+  async preload(caps, onEach, pause) {
     const order = ['sheep', 'horse', 'reindeer', 'fox', 'seal', 'puffin', 'dolphin', 'humpback', 'orca'];
     for (const sp of order) {
-      this.want(sp);
+      await pause?.();
+      this.load(sp);
       await this.loading[sp];
       onEach?.(sp);
     }
     const jobs = [];
-    for (const sp of ['sheep', 'horse', 'reindeer', 'fox']) { const K = this.kinds[sp]; if (K && !K.far) jobs.push(this.prepFar(K, caps[sp])); }
+    for (const sp of ['sheep', 'horse', 'reindeer', 'fox']) { const K = this.kinds[sp]; if (K && !K.far) { await pause?.(); jobs.push(this.prepFar(K, caps[sp])); } }
+    await pause?.();
     if (this.kinds.seal && !this.seals) { this.seals = this.makeSeals(this.kinds.seal, caps.seal); if (this.warm) jobs.push(this.warm(this.seals)); }
     if (this.kinds.puffin && !this.puffins) { this.puffins = this.makePuffins(this.kinds.puffin, caps.puffinStand, caps.puffinFly); if (this.warm) for (const m of Object.values(this.puffins)) if (m?.isObject3D) jobs.push(this.warm(m)); }
     await Promise.all(jobs);

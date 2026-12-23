@@ -174,10 +174,10 @@ export class Wildlife {
   }
 
   // Load and ready every animal now (while the island loads), so none arrives mid-drive.
-  preload(onEach) {
+  preload(onEach, pause) {
     const caps = { seal: this.herd.seal.cap, puffinStand: this.puffinCap.stand, puffinFly: this.puffinCap.fly };
     for (const sp of ['sheep', 'horse', 'reindeer', 'fox']) caps[sp] = this.herd[sp]?.cap ?? 60;
-    return this.rigs.preload(caps, onEach);
+    return this.rigs.preload(caps, onEach, pause);
   }
 
   ensureWhales(month, pos) {

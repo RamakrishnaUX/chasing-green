@@ -1,7 +1,7 @@
 // Keeping the picture smooth, the phone cool and the battery going.
 //
 // The governor watches how long frames take. When they run long it sheds work one step at a time,
-// starting with what the eye misses least (how often the water's night reflection and the mirrors
+// starting with any extra pixels it was drawing above the preset, then what the eye misses least (how often the water's night reflection and the mirrors
 // are redrawn), then draws fewer pixels, then shadows. When frames have room to
 // spare for a good while it brings each step back, and waits longer each time a step it brought
 // back had to go again, so it settles instead of see-sawing.
@@ -102,10 +102,12 @@ export class Governor {
       if (this.clock - this.lastUp < 20) { this.wait = Math.min(120, this.wait * 2); this.lastUp = -1e9; }
       this.lastDown = this.clock;
       this.cadenceGood = 0;
-      // On a 120 Hz screen the beat slows to 40 before any pixels or detail go, so the picture
+      // On a 120 Hz screen the beat then slows to 40 before any of the preset's pixels or detail go, so the picture
       // stays as it is and only the beat changes (a step to 60 that could not hold waits longer
       // before it is tried again).
       const hi = this.refreshMs && this.refreshMs < 12 && !this.touch;
+      // The extra pixels above the preset are a bonus: they go before the beat or anything else.
+      if (this.level < BASE) { this.set(BASE, 'slow'); return; }
       if (hi && this.cadence === 60) {
         if (this.clock - this.cadenceTry < 15) this.cadenceWait = Math.min(240, this.cadenceWait * 2);
         this.cadence = 40; return;
@@ -118,8 +120,9 @@ export class Governor {
       this.good += 1.5;
       // Bringing pixels back remakes the buffers, a hitch: only while calm.
       const sharper = this.level > this.floor && LEVELS[this.level - 1].res !== LEVELS[this.level].res;
-      // Going above the preset wants real room: the slow frames a fifth inside the budget.
-      const above = this.level - 1 < BASE && p75 > target * 0.8;
+      // Going above the preset wants real room: the slow frames a fifth inside the budget, and the
+      // beat back at its fastest (extra pixels never come at the price of a slower beat).
+      const above = this.level - 1 < BASE && (p75 > target * 0.8 || this.cadence < 60);
       if (this.good >= this.wait && this.level > this.floor && (calm || !sharper) && !above) { this.good = 0; this.lastUp = this.clock; this.set(this.level - 1, 'room'); }
       // With everything back and frames on the beat for a good while, try the next faster beat.
       if (this.level <= BASE && this.cadence < 60) {

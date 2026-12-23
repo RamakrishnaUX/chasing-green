@@ -779,23 +779,35 @@ function scaleScene(root, S = 1) {
 // Load every car; onLoad(kind) runs as each arrives, so the one in use can be rebuilt.
 // The code-built cars are stand-ins for while the files load, and are never meant to be seen:
 // the start screen, the garage pictures and the car you drive all wait for the real model.
-// modelReady(kind) says if it is in; whenModel(kind) resolves once it is (or once it failed, when
-// the stand-in is all there is).
-const waiting = {};
+// modelReady(kind) says if it is in; whenModel(kind) asks for it now and resolves once it is in (or
+// once it failed, when the stand-in is all there is).
+const waiting = {}, start = {};
 export const modelReady = (kind) => !!loaded[kind];
 export function whenModel(kind) {
   if (!GLB[kind] || loaded[kind]) return Promise.resolve();
-  return (waiting[kind] ||= { promise: null, done: null }).promise ||= new Promise((r) => (waiting[kind].done = r));
+  const p = (waiting[kind] ||= { promise: null, done: null }).promise ||= new Promise((r) => (waiting[kind].done = r));
+  start[kind]?.();
+  return p;
 }
-export function loadCarModels(onLoad) {
-  return Promise.all(Object.keys(GLB).map((kind) => loadGLTF(`${import.meta.env.BASE_URL}models/car_${kind}.glb`).then((g) => {
+// first: the car needed at Start, loaded straight away. The others follow one at a time as turn()
+// allows (its promise is awaited before each), or at once when one is asked for (whenModel).
+export function loadCarModels(onLoad, { first, turn }) {
+  const kinds = Object.keys(GLB), jobs = {};
+  for (const kind of kinds) start[kind] = () => (jobs[kind] ||= loadCar(kind, onLoad));
+  start[first]?.();
+  return (async () => {
+    for (const kind of kinds) { if (!jobs[kind]) await turn(); await start[kind](); }
+  })();
+}
+function loadCar(kind, onLoad) {
+  return loadGLTF(`${import.meta.env.BASE_URL}models/car_${kind}.glb`).then((g) => {
     g.scene.updateMatrixWorld(true);
     g.scene.traverse((o) => { if (!o.isMesh) return; o.geometry = plain(o.geometry.clone()); });
     cutMirrors(g.scene, GLB[kind]);
     scaleScene(g.scene, GLB[kind].scale);
     loaded[kind] = g.scene;
     onLoad?.(kind);
-  }).catch((e) => console.warn('Car model did not load:', kind, e)).finally(() => waiting[kind]?.done?.())));
+  }).catch((e) => console.warn('Car model did not load:', kind, e)).finally(() => waiting[kind]?.done?.());
 }
 
 function buildFromFile(kind) {

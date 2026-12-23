@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadGLTF } from '../world/gltf.js';
-import { buildVehicleModel, modelReady } from '../vehicle/models.js';
+import { buildVehicleModel, modelReady, whenModel } from '../vehicle/models.js';
 import { progressOf } from '../preload.js';
 
 // While a vehicle's model is still downloading, the empty turntable is a build bay: the vehicle's
@@ -139,7 +139,7 @@ export class Cover {
       if (!this.heli) { this.car = this.mirror = null; return; } // appears when its file is in
       model = { group: this.heli.clone(true) };
     } else {
-      if (!modelReady(kind)) { this.car = this.mirror = null; return; } // appears when its file is in
+      if (!modelReady(kind)) { whenModel(kind); this.car = this.mirror = null; return; } // asked for now; appears when its file is in
       model = buildVehicleModel(kind);
       // Its own lamp materials, so switching them on here never lights another copy.
       const head = model.lightMat, tail = model.tailMat;

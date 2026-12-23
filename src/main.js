@@ -1,5 +1,5 @@
 // First: wraps fetch and starts downloading every file the game uses (preload.js).
-import { allAssets, preloadProgress } from './preload.js';
+import { startAssets, allAssets, restIn, releaseRest, preloadProgress } from './preload.js';
 import './ui/style.css';
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
@@ -324,6 +324,8 @@ async function buildWorld(progress) {
     HD.surface = surfaceUniforms;
     try { await loadHD(renderer); } catch (e) { console.warn('Elevation did not load; using the classic look.', e); }
   }
+  // The textures have the connection to themselves; what Start can do without comes after them.
+  Promise.resolve(HD.textures).finally(releaseRest);
   await stage('Shaping the island', 0.06, 1500);
   // The realistic look uses a finer terrain mesh so the eroded faces have room to show.
   world = await buildTerrain(scene, HD.on ? Math.max(Q.terrainRes, Math.round(1500 * Math.sqrt(GROW))) : Q.terrainRes, clock.season, (f) => progress(0.58 * f * BUILD_SHARE, 300, 'Shaping the island'));
@@ -485,9 +487,9 @@ async function buildWorld(progress) {
   { const L = landmarks.list.find((l) => l.id === 'landmannalaugar'); if (L) surfaceUniforms.uRhyolite.value.set(L.x, L.z, 170); }
   // Compile every shader now, in parallel where the browser allows, instead of freezing the
   // first frame doing it.
-  // Everything else the game will download or build, done now rather than mid-drive: every file
-  // (preload.js), every car model, the person and the helicopter, and every animal (fetched and
-  // decoded one at a time, shaders built, herds baked). Phones on a slow connection get up to
+  // Everything else the game will build, done now rather than mid-drive: your vehicle, the person
+  // and the helicopter, and, if their files are in (preload.js), every other car and every animal
+  // (decoded one at a time, shaders built, herds baked). Phones on a slow connection get up to
   // three minutes; past that the game starts and anything missing arrives as before.
   // The sky's light map (for reflections) is made on its first update. Make it before anything's
   // shaders are built (the animals' just below, everything else after): a shader built without it
@@ -498,10 +500,12 @@ async function buildWorld(progress) {
     const done = (async () => {
       await stage('Downloading the island', 0.965, 4000);
       const tick = setInterval(() => { progress((0.965 + 0.015 * preloadProgress.value) * BUILD_SHARE, 300, `Downloading the island ${Math.round(preloadProgress.value * 100)}%`); }, 250);
-      await allAssets.finally(() => clearInterval(tick));
+      await startAssets.finally(() => clearInterval(tick));
       await stage('Waking the wildlife', 0.985, 3000);
-      await Promise.all([carsLoaded, driver.ready, walker.ready, diver.ready, heli.ready].map((p) => Promise.resolve(p).catch(() => {})));
-      await wildlife.preload();
+      await Promise.all([whenModel(jeep.kind), driver.ready, walker.ready, diver.ready, heli.ready].map((p) => Promise.resolve(p).catch(() => {})));
+      // Everything here already (most connections): ready it all now. Otherwise Start does not wait
+      // for the rest; it is readied as it arrives (finishLoading).
+      if (restIn) { await carsLoaded; await wildlife.preload(); } else finishLoading();
     })();
     await Promise.race([done.catch((e) => console.warn('preload', e)), new Promise((r) => setTimeout(r, 180000))]);
   }
@@ -602,6 +606,37 @@ function landmarkFaceRay(x, y, z, dx, dz, far) {
 // Things that arrive while you play (animals as you near a herd): build their shaders in the
 // background, for where they will be drawn, and do each one's first-use setup once it is ready,
 // so the first frame they are in does not stall. Resolves when done (never rejects).
+// A quiet moment: before Start, under a menu, or when you have been stopped or slow for a second.
+// Work that could cost a frame waits for one, for at most max ms (for ever without it).
+let calmSince = 0;
+function quietMoment(max = Infinity) {
+  const t0 = performance.now();
+  const quiet = () => !started || dialogOpen || (calmSince && performance.now() - calmSince > 1000);
+  return new Promise((r) => {
+    const look = () => (quiet() || performance.now() - t0 > max ? r() : setTimeout(look, 200));
+    look();
+  }).then(held);
+}
+// On a slow connection Start comes before the animals' files do. Once they are in, each species is
+// readied in turn at a quiet moment (or after 15 s, so a long drive still meets its sheep), just as
+// it would have been behind the loading bar, its pictures sent to the graphics card one a frame.
+async function finishLoading() {
+  const rigs = wildlife.rigs, pause = () => quietMoment(15000), sent = new Set();
+  rigs.hold = true;
+  try {
+    await allAssets;
+    await wildlife.preload(null, async () => {
+      await pause();
+      for (const K of Object.values(rigs.kinds)) {
+        if (sent.has(K)) continue;
+        sent.add(K);
+        const pics = new Set();
+        K.template.traverse((o) => { for (const m of [].concat(o.material || [])) for (const k in m) if (m[k]?.isTexture && m[k].image) pics.add(m[k]); });
+        for (const t of pics) { try { renderer.initTexture(t); } catch { /* on first use */ } await new Promise((r) => setTimeout(r, 30)); }
+      }
+    });
+  } catch (e) { console.warn('preload', e); } finally { rigs.hold = false; }
+}
 function warmShaders(obj) {
   const was = renderer.getRenderTarget();
   let p = null;
@@ -2047,7 +2082,7 @@ const carsLoaded = loadCarModels((kind) => {
   gg.cover?.refresh(kind);
   if (jeep && jeep.kind === kind && ride === 'car') jeep.setType(kind);
   renderGarage();
-});
+}, { first: settings.vehicle === 'heli' ? settings.car || 'jeep' : settings.vehicle || 'jeep', turn: () => allAssets.then(() => quietMoment()) });
 function introPick(kind) {
   haptics.play('light');
   setVehicle(kind, false);
@@ -3221,6 +3256,7 @@ function frame(now) {
   // (Not in the first seconds after Start, while the island settles in.) Calm: going slowly or
   // standing still, when the hitch of a sharper picture coming back goes unnoticed.
   const calm = !moving || (mode === 'walk' ? walker.speedSmooth < 2 : ride === 'heli' ? heli.speed < 3 : jeep.speed < 3);
+  calmSince = calm ? calmSince || now : 0;
   governor.frame(now - last, gapMs, started && !idle && !photo?.on && now - startedAt > 6000, calm);
   if (pendingRes !== null) { resScale = pendingRes; pendingRes = null; applyPixelRatio(); }
   last = now; frameN++;

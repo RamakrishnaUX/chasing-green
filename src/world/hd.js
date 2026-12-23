@@ -198,9 +198,11 @@ async function loadDEM() {
 // Only the elevation is waited for: the island is shaped from it while the textures (most of the
 // download) keep arriving. HD.textures settles once they are in; wait for it before the rocks.
 export async function loadHD(renderer) {
-  const textures = loadTextures(renderer);
+  // The elevation first, on its own: the island starts taking shape while the textures download.
+  const dem = typeof DecompressionStream === 'function' ? loadDEM() : null;
+  const textures = Promise.resolve(dem).catch(() => {}).then(() => loadTextures(renderer));
   textures.catch(() => {});
-  if (typeof DecompressionStream === 'function') await loadDEM().catch((e) => console.warn('Elevation data did not load; using generated mountains.', e));
+  if (dem) await dem.catch((e) => console.warn('Elevation data did not load; using generated mountains.', e));
   HD.on = true;
   HD.textures = textures.catch((e) => { console.warn('Realistic textures did not load; the land keeps its painted colours.', e); plainTextures(); });
 }

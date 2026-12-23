@@ -1,6 +1,11 @@
-// Everything the game downloads is downloaded before Start, so nothing loads in the middle of a
-// drive: every model (the cars, the helicopter, the person, every animal), every sound and both
-// music tracks. The list is made at build time from public/ (vite.config.js, virtual:asset-list).
+// Everything the game uses is downloaded as soon as the page opens: every model (the cars, the
+// helicopter, the people, every animal), every sound and both music tracks. The list is made at
+// build time from public/ (vite.config.js, virtual:asset-list).
+//
+// Only what the first minute needs holds up Start (startAssets): your vehicle, the helicopter, you,
+// and the engine sounds. The rest (allAssets) usually lands while the island is being built; on a
+// slow connection it goes on behind the start screen and the first drive, and main.js readies it at
+// quiet moments (finishLoading), so nothing is decoded in the middle of a drive.
 //
 // Files are kept in the browser's Cache Storage, on disk rather than in memory, so holding them
 // costs a phone nothing (iPhone closes a page that holds too much memory and loads it again). A
@@ -102,42 +107,52 @@ window.fetch = function (input, init) {
   return realFetch(input, init);
 };
 
-// Download every listed file. onProgress(fraction 0..1). A few at a time, so a phone's connection
-// is kept busy without one big file starving the others. Never rejects: a file that will not come
-// is left for the game to fetch the ordinary way.
+// Download every listed file, a few at a time, so a phone's connection is kept busy without one big
+// file starving the others. Never rejects: a file that will not come is left for the game to fetch
+// the ordinary way.
 //
-// The order matters on a slow phone: the vehicle you last chose comes first, on its own for a
-// moment so it has the whole connection (it is what the start screen shows), then the other
-// vehicles, then everything else; the music comes last and does not hold up Start (it streams
-// from the cache once it is in, and plays from the network until then).
+// The order matters on a slow connection: the vehicle you last chose comes first, on its own for a
+// moment so it has the whole connection (it is what the start screen shows), then the rest of what
+// Start waits for. Everything else waits for releaseRest() (main.js: once the realistic look's
+// textures, which Start also needs, are in), and the music comes last: it streams from the network
+// until its file is in.
 const MUSIC = (u) => /\/music\//.test(u);
-function chosenVehicle() {
-  try { const s = JSON.parse(localStorage.getItem('chasing-green:v1') || '{}').settings || {}; return s.vehicle === 'heli' ? 'heli' : s.vehicle || 'jeep'; } catch { return 'jeep'; }
-}
-const rank = (u, first) => (u.endsWith(first) ? 0 : /\/models\/(car_|heli|person|helmet)/.test(u) ? 1 : MUSIC(u) ? 3 : 2);
-export function preloadAll(onProgress) {
-  const first = chosenVehicle() === 'heli' ? '/models/heli.glb' : `/models/car_${chosenVehicle()}.glb`;
-  const queue = URLS.slice().sort((a, b) => rank(a, first) - rank(b, first));
-  const gate = queue.filter((u) => !MUSIC(u));
-  let done = 0;
-  const total = gate.length;
+const chosen = (() => {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem('chasing-green:v1') || '{}').settings || {}; } catch { /* first visit */ }
+  const car = `/models/car_${(s.vehicle === 'heli' ? s.car : s.vehicle) || 'jeep'}.glb`;
+  // (person.js: Jody was replaced by Kachujin.)
+  return { first: s.vehicle === 'heli' ? '/models/heli.glb' : car, car, who: s.person === 'kachujin' || s.person === 'jody' ? '/models/person-kachujin.glb' : '/models/person.glb' };
+})();
+const atStart = (u) => [chosen.car, chosen.who, '/models/heli.glb', '/models/helmet.glb'].some((f) => u.endsWith(f)) || /\/sounds\/engines\//.test(u);
+const rank = (u) => (u.endsWith(chosen.first) ? 0 : atStart(u) ? 1 : /\/sounds\//.test(u) ? 2 : /\/models\/(car_|person)/.test(u) ? 4 : MUSIC(u) ? 5 : 3);
+
+export const preloadProgress = { value: 0 }; // 0..1 of what Start waits for
+export let restIn = false; // everything but the music is here
+let release;
+const released = new Promise((r) => { release = r; });
+export const releaseRest = () => release();
+
+const queue = URLS.slice().sort((a, b) => rank(a) - rank(b));
+async function lanes(list, onEach) {
   let lead = null;
-  const worker = async (i) => {
-    // The chosen vehicle goes first, alone, for up to 6 s; then all four lanes share the rest.
-    if (i > 0) await Promise.race([lead, new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
-    while (queue.length) {
-      const url = queue.shift();
-      const p = get(url);
-      if (i === 0 && !lead) lead = p;
+  await Promise.all([0, 1, 2, 3].map(async (i) => {
+    // The first file goes alone, for up to 6 s; then all four lanes share the rest.
+    if (i > 0 && lead) await Promise.race([lead, new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
+    while (list.length) {
+      const p = get(list.shift());
+      if (onEach) lead ||= p;
       try { await p; } catch (e) { console.warn('preload', e?.message || e); }
-      if (!MUSIC(url)) { done++; onProgress?.(done / total); if (done >= total) gateDone.resolve(); }
+      onEach?.();
     }
-  };
-  const gateDone = {}; gateDone.p = new Promise((r) => { gateDone.resolve = r; });
-  // lead is set synchronously by the first worker before the others look at it.
-  Promise.all(Array.from({ length: 4 }, (_, i) => worker(i))).then(() => gateDone.resolve());
-  return gateDone.p;
+  }));
 }
+const gate = queue.filter(atStart), rest = queue.filter((u) => !atStart(u) && !MUSIC(u)), gateSize = gate.length;
+let gateDone = 0;
+// Start downloading straight away, while the page and the island get going.
+export const startAssets = lanes(gate, () => { preloadProgress.value = ++gateDone / gateSize; });
+export const allAssets = Promise.all([startAssets, released]).then(() => lanes(rest)).then(() => { restIn = true; });
+allAssets.then(() => lanes(queue.filter(MUSIC)));
 
 // A URL for a listed file that plays without the network (the music, streamed by an <audio>
 // element, which does not go through fetch).
@@ -160,7 +175,3 @@ export async function offlineURL(u) {
 
 // Delete the caches older builds left behind.
 if (typeof caches !== 'undefined') caches.keys().then((keys) => keys.filter((k) => k.startsWith('chasing-green-assets-') && k !== NAME).forEach((k) => caches.delete(k))).catch(() => {});
-
-// Start downloading straight away, while the page and the island get going.
-export const preloadProgress = { value: 0 };
-export const allAssets = preloadAll((f) => { preloadProgress.value = f; });
